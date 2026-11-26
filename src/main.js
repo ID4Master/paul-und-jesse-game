@@ -1,12 +1,13 @@
 import * as THREE from '../lib/three.module.js';
 import { std, metal, mesh, move, solidAt, angleDiff, blocked as blockedSpot, circles, boxes } from './util.js';
-import { moveClimb, solidAbove, underDeck, setTowerClimb, makeTowerModel, TOWER_REL, WALK_H } from './castlewalk.js';
+import { moveClimb, settle, groundTop, rockHooks, solidAbove, underDeck, setTowerClimb, makeTowerModel, TOWER_REL, WALK_H } from './castlewalk.js';
 import { setGrassFocus, setGrassHoles, setGrassRects } from './grass.js';
-import { MASSIFS, buildMountain, cellAt, cellInside, underRock, crackCell, setCellSolid, dugKey, applyDugKey, resetMassif, neighbours } from './rocks.js';
+import { MASSIFS, buildMountain, cellAt, cellInside, underRock, crackCell, setCellSolid, dugKey, applyDugKey, resetMassif, neighbours, rockTop } from './rocks.js';
 import { buildWorld, updateWorld, HOME, GUARD_SPAWNS, ARCHER_SPAWNS, randomFreeSpot, STALL, CAGE_SPOTS, WIZARD_POS, TREES, setTreeVisible, MOUNTAINS, HOUSES, houseAt } from './world.js';
 import { buildFarm, makeTroughFill, showTrough, growField, showPlant, ripeNear, inField, fieldKey, applyFieldKey, resetField, makeBakeryModel, BREAD_SPOT,
   TROUGH, TROUGH_PAD, TROUGH_MAX } from './farm.js';
-import { BAKERY, pathDist, nearVillage, nearFarm, WORLD_LEVELS, LEVEL_NEED, SECTORS, sectorLevel, SEE, ISLANDS, WERFT, HARBOR, COAST, coastPoint } from './map.js';
+import { BAKERY, pathDist, nearVillage, nearFarm, WORLD_LEVELS, LEVEL_NEED, SECTORS, sectorLevel, SEE, ISLANDS, WERFT, HARBOR, COAST, coastPoint, farH, farSlope, STEEP, FAR } from './map.js';
+import { buildFarIslands, initKnightShips, poseFarIslands, updateFarIslands, farFound, farKey, applyFarKey, resetFarIslands, farMapMarks, FAR_SECTORS, farDebug } from './islands.js';
 import { FORT_HALF, FORT_LEVELS, FORT_MAX, FORT_COLORS, FORT_STORE, rot, fortBoxes, inFort, makeFortModel, makeFortBundle } from './fort.js';
 import { WORLD, bounds } from './util.js';
 import { makeHuman, animateHuman, flash, setWeapon, setArmorLevel, makeAnimal, animateAnimal, makeWeaponModel, makeFrog, makeCage, addWizardLook } from './characters.js';
@@ -88,6 +89,10 @@ makeTroughFill(scene);
 const grassRects = { houses: HOUSES.map((h) => ({ x1: h.x - h.w / 2 - 0.2, z1: h.z - h.d / 2 - 0.2, x2: h.x + h.w / 2 + 0.2, z2: h.z + h.d / 2 + 0.2 })), extra: [] };
 const refreshGrassRects = () => setGrassRects([...grassRects.houses, ...grassRects.extra]);
 refreshGrassRects();
+// Ferne Inseln weit draußen im Meer (eigene Datei islands.js)
+buildFarIslands(scene, { low: lowGfx });
+rockHooks.top = rockTop;
+rockHooks.cave = underRock;
 
 // ================= Die drei Dörfer: Bürger, Gespräche und Rätsel =================
 const DLG_HINT = () => (isTouch ? 'Tippe auf eine Antwort' : '◀ ▶ auswählen · Leertaste / Enter: OK');
@@ -99,6 +104,8 @@ setupVillages(scene, {
   talkKey,
   show: (i, data) => { if (visible(i)) renderDialog(i, data, DLG_HINT()); emit(['d', i, data]); },
   reward: villageReward,
+  drop: (type, pos) => dropItem(type, pos),
+  built: (id) => !!built[id],
 });
 // ================= Drachen: nach allen Dorfrätseln vom Festturm aus fliegen =================
 initDragons(scene, {
@@ -147,6 +154,33 @@ initBoats(scene, {
     const where = area === 'meer' ? 'im Meer' : 'auf dem See';
     fxGlobalMsg(left ? `🏝️ ${isl.name}: Schatz gefunden! ${where[0].toUpperCase() + where.slice(1)} warten noch ${left} ${left === 1 ? 'Inselschatz' : 'Inselschätze'}.`
       : area === 'meer' ? '🏴‍☠️ Alle Schätze im Meer gefunden! Ihr seid die größten Seefahrer! 🏴‍☠️' : '🏝️ Alle Schätze auf dem See gefunden! Im Hafen im Süden geht es aufs Meer hinaus! ⚓', 6000);
+  },
+});
+
+// ================= Ferne Inseln und Ritterboote =================
+initKnightShips(scene, {
+  found: (I, p) => {
+    refreshStones();
+    fxGlobalMsg(`${I.icon} Ihr habt die ${I.name} entdeckt! Im Dorf steht ein Reisestein: Von dort reist ihr jederzeit nach Hause und wieder hierher.`, 7000);
+    fxSfx('levelUp');
+  },
+  greet: (p, ship, text, gift) => {
+    fxPlayerMsg(p.index, text, 6000);
+    fxSfx('horn');
+    fxFloat('👋 Ahoi!', '#ffffff', { x: ship.x, z: ship.z });
+    if (!gift) return;
+    const n = Math.min(2, PACK_SIZE - packCount(p));
+    if (n > 0) { p.pack.gold += n; fxFloat(`+${n} ${MAT_ICON.gold} Geschenk der Ritter`, '#ffd54f', p.root.position); }
+  },
+  loot: (c, p, at, left) => {
+    c.loot.forEach((type, k) => {
+      const a = (k / c.loot.length) * Math.PI * 2;
+      dropItem(type, { x: at.x + Math.sin(a) * 1.2, z: at.z + Math.cos(a) * 1.2 });
+    });
+    fxSfx('levelUp');
+    fxFloat(`🎁 ${c.name}! 🎁`, '#ffd54f', { x: at.x, z: at.z });
+    fxGlobalMsg(left ? `${c.island.icon} ${c.island.name}: ${c.name} gefunden! Auf den fernen Inseln warten noch ${left} ${left === 1 ? 'Schatz' : 'Schätze'}.`
+      : '👑 Alle Schätze der fernen Inseln gefunden! Ihr seid die größten Entdecker der Meere! 👑', 6000);
   },
 });
 
@@ -269,6 +303,15 @@ function createPlayer(index, keymap, source) {
   };
   p.h = makeHuman({ shirt: RANK_COLORS[0], ...LOOKS[index], strawHat: true, armor: true, weapons: ['fork', 'bow', 'firesword', 'gun', 'wand', 'orbwand', 'starstaff', 'bubbler', 'axe', 'pickaxe', 'scythe'] });
   p.root = p.h.root;
+  // Klettergurt: oranger Gurt um den Bauch und ein Seil auf dem Rücken (sieht man, sobald ihr ihn habt)
+  p.h.harness = new THREE.Group();
+  const belt = mesh(new THREE.TorusGeometry(0.25, 0.035, 6, 18), std(0xff6d00), 0, 0.97, 0);
+  belt.rotation.x = Math.PI / 2;
+  belt.scale.z = 0.8;
+  const coil = mesh(new THREE.TorusGeometry(0.17, 0.045, 6, 14), std(0xd7c49a), 0, 1.25, -0.27);
+  p.h.harness.add(belt, coil, mesh(new THREE.SphereGeometry(0.05, 6, 5), metal(0xcfd8dc), 0.12, 0.95, 0.2));
+  p.h.harness.visible = false;
+  p.h.body.add(p.h.harness);
   scene.add(p.root);
   p.bar = makeBar();
   p.root.add(p.bar);
@@ -628,7 +671,7 @@ function makeItemEntity(type, x, z) {
     new THREE.MeshStandardMaterial({ color: ITEM_GLOW[type], emissive: ITEM_GLOW[type], emissiveIntensity: 1.2 }), 0, 0.05, 0);
   model.position.y = 0.9;
   g.add(model, ring);
-  g.position.set(x, 0, z);
+  g.position.set(x, farH(x, z), z);   // auf den fernen Inseln liegen Sachen auch oben auf dem Hügel
   scene.add(g);
   return { type, g, model, t: 0 };
 }
@@ -961,6 +1004,20 @@ function readLocalInput(p) {
   $('tSwap').addEventListener('pointerdown', () => { const p = players[me]; if (p) p.swapReq = true; });
 }
 
+// Zu steil? Dann sagen, dass man einen Klettergurt braucht (nicht zu oft)
+function steepHint(p, dt) {
+  if (built.harness || !kid) return;
+  const pos = p.root.position, ax = pos.x + Math.sin(p.heading) * 0.8, az = pos.z + Math.cos(p.heading) * 0.8;
+  const farSteep = farSlope(ax, az) >= STEEP && farH(ax, az) > pos.y + 0.05;
+  const rock = !farSteep && rockTop(ax, az) !== null && pos.y < 1;
+  if (!farSteep && !rock) { p.pushT = 0; return; }
+  p.pushT = (p.pushT || 0) + dt;
+  const now = performance.now() / 1000;
+  if (p.pushT < (farSteep ? 0.4 : 1.5) || (p.steepT || 0) > now) return;
+  p.steepT = now + (farSteep ? 12 : 60);
+  fxPlayerMsg(p.index, '⛰️ Der Berg ist viel zu steil! Hügel kann man hochlaufen, aber für Berge braucht ihr einen Klettergurt 🧗. Den baut ihr in der Werkstatt neben eurer Burg.', 5000);
+}
+
 // ================= Spieler: Logik (nur der Rechner) =================
 function updatePlayerLogic(p, dt) {
   const root = p.root;
@@ -981,11 +1038,17 @@ function updatePlayerLogic(p, dt) {
   } else {
     const inp = p.input;
     p.heading += inp.turn * 2.6 * dt;
-    const speed = inp.fwd > 0 ? inp.fwd * 9 : inp.fwd * 5;
+    const speed = (inp.fwd > 0 ? inp.fwd * 9 : inp.fwd * 5) * (p.climbing ? 0.45 : 1);   // klettern geht langsamer
+    p.climbing = false;
     if (Math.abs(speed) > 0.1) {
-      moveClimb(root, Math.sin(p.heading) * speed * dt, Math.cos(p.heading) * speed * dt);   // auch Treppen, Wehrgang, Turm
-      p.moving = speed > 0 ? 1 : -1;
-    }
+      // auch Treppen, Wehrgang, Turm, Hügel. Mit Klettergurt auch Berge und Felsen hoch
+      const res = moveClimb(root, Math.sin(p.heading) * speed * dt, Math.cos(p.heading) * speed * dt, !!built.harness);
+      p.climbing = res === 2;
+      p.moving = res === 2 ? 2 : speed > 0 ? 1 : -1;
+      if (!res && speed > 0) steepHint(p, dt);
+      else p.pushT = 0;
+    } else p.pushT = 0;
+    settle(root, dt);   // über einer Kante: am Seil herunterlassen
     if (p.swapReq && !(kid && dragonGroundFire(p))) swapWeapon(p);
     if (p.fortReq) { p.fortReq = false; if (kid) fortAction(p); }
     p.cooldown -= dt;
@@ -1048,13 +1111,15 @@ function posePlayer(p, dt) {
     armR = p.attackT > 0 ? -2.4 + prog * 2.1 : -0.5;
     wpn.rotation.x = 0;
   }
+  if (p.moving === 2) { armR = -2.7 + Math.sin(p.walk) * 0.35; armL = -2.7 - Math.sin(p.walk) * 0.35; }   // klettern
+  if (p.h.harness) p.h.harness.visible = !!built.harness && p.riding == null;
   animateHuman(p.h, p.walk, p.riding == null && !!p.moving, armR, armL);
   poseRider(p);
   poseSailor(p);
   if (p.hurt > 0) { p.hurt -= dt; if (p.hurt <= 0) flash(p.h, 0); }
   updateHud(p);
   if (isTouch && p.index === me) updateAttackButton(p);
-  if (visible(p.index)) drawMinimap(p.index, players, dt, [...dragonMapMarks(), ...fortMarks(), ...(kid ? boatMapMarks() : [])]);
+  if (visible(p.index)) drawMinimap(p.index, players, dt, [...dragonMapMarks(), ...fortMarks(), ...(kid ? [...boatMapMarks(), ...farMapMarks()] : [])]);
 
   // Kamera hinter dem Spieler, rückt nur sanft näher, wenn eine Mauer oder ein Berg im Weg ist.
   // In einer Höhle geht sie tief unter die Felsdecke und bleibt im Gang.
@@ -1083,6 +1148,11 @@ function posePlayer(p, dt) {
   camLook.set(rx + fx * (3 - k), py + 1.6 - 0.3 * k, rz + fz * (3 - k));
   // Unten im Burghof: Kamera unter dem Wehrgang bleiben lassen, sonst sieht man nur Bretter
   if (py < 1 && underDeck(camPos.x, camPos.z)) camPos.y = Math.min(camPos.y, WALK_H - 0.9);
+  // Auf Hügeln, Bergen und Felsen: Kamera nicht im Boden verstecken
+  if (!inCave) {
+    const gt = py > 2.6 ? groundTop(camPos.x, camPos.z) : farH(camPos.x, camPos.z);
+    if (camPos.y < gt + 1.4) camPos.y = gt + 1.4;
+  }
   if (riderCamera(p, camPos, camLook)) p.camDist = 7;   // auf dem Drachen: weiter hinten und über dem Drachen
   if (sailorCamera(p, camPos, camLook)) p.camDist = 7;   // im Boot: hinter dem Boot
   if (!p.camInit) { p.cam.position.copy(camPos); p.camInit = true; }
@@ -1765,6 +1835,8 @@ const BUILDS = [
     done: 'Jetzt könnt ihr Bäume fällen: vor einen Baum stellen und zaubern. Holz gibt es nur noch vom Bäumefällen.' },
   { id: 'pickaxe', tool: true, name: 'Spitzhacke', icon: '⛏️', px: -25, pz: 63, cost: { wood: 4, stone: 4 },
     done: 'Die Berge sind aus Felsblöcken! Haut unten Block für Block Höhlen und Gänge hinein. In vier Bergen wartet tief drinnen ein Schatz!' },
+  { id: 'harness', tool: true, name: 'Klettergurt', icon: '🧗', px: -25, pz: 75, cost: { wood: 3, gold: 3 },
+    done: 'Mit dem Klettergurt kommt ihr auf jeden Berg! Lauft einfach gegen einen steilen Berg oder die Felsberge, dann klettert ihr hoch. Über die Kante lasst ihr euch am Seil wieder herunter. Hügel kann man auch ohne hochlaufen.' },
   { id: 'scythe', tool: true, name: 'Sense', icon: '🌾', px: -25, pz: 69, cost: { wood: 1, stone: 2 },
     done: 'Jetzt könnt ihr das reife Getreide hinter dem Stall mähen: ins Feld stellen und zaubern. Bringt das Getreide 🌾 in den Futtertrog im Stall!' },
   { id: 'basket', gear: true, needDragon: true, name: 'Drachenkorb', icon: '🧺', px: -13, pz: 69, cost: { wood: 6, grain: 2 },
@@ -1851,7 +1923,7 @@ const flatLabel = (text) => {
 const workshop = new THREE.Group();
 {
   const wood = std(0x8a6a44);
-  const floor = mesh(new THREE.BoxGeometry(19.5, 0.08, 19.5), std(0xa1824f), -18.5, 0.02, 62.75);
+  const floor = mesh(new THREE.BoxGeometry(19.5, 0.08, 25.5), std(0xa1824f), -18.5, 0.02, 65.75);   // hinten mehr Platz für den Klettergurt
   workshop.add(floor);
   workshop.add(mesh(new THREE.BoxGeometry(1, 0.9, 3), wood, -22.3, 0.45, 60));
   workshop.add(mesh(new THREE.BoxGeometry(0.5, 0.3, 0.7), std(0x777777), -22.3, 1.05, 59));
@@ -2196,6 +2268,7 @@ function resetBuilds() {
   setTowerClimb(false);
   setDragonBasket(false);
   resetBoats(players);
+  resetFarIslands();
   if (bakeryBlock.box) { boxes.splice(boxes.indexOf(bakeryBlock.box), 1); circles.splice(circles.indexOf(bakeryBlock.oven), 1); bakeryBlock.box = bakeryBlock.oven = null; }
   for (const b of bigBubbles) scene.remove(b.m);
   bigBubbles.length = 0;
@@ -2524,7 +2597,7 @@ function useTool(p) {
 // öffnet sich die Weltkarte: dort kann man in jedes offene Gebiet reisen.
 const worldState = { level: WORLD_LEVELS.length - 1, bigFound: {} };
 const adventures = () => freed + treasures + islandsLooted() + solvedCount() + Object.keys(built).filter((k) => built[k]).length + forts.filter((f) => f.level > 1).length;
-const sectorOpen = (s) => sectorLevel(s) <= worldState.level;
+const sectorOpen = (s) => (s.far ? farFound(s.island) : sectorLevel(s) <= worldState.level);   // ferne Inseln: erst wenn entdeckt
 
 // Nebelwand: vier hohe, weiche Wände am Rand des offenen Gebiets
 const fogWalls = (() => {
@@ -2550,10 +2623,10 @@ const fogWalls = (() => {
 })();
 
 // Reisesteine: leuchtender Kreis mit einem Runenstein daneben
-const stones = SECTORS.map((s, i) => {
+const stones = [...SECTORS, ...FAR_SECTORS].map((s, i) => {
   const spot = freeNear(s.sx, s.sz);
   const g = new THREE.Group();
-  g.position.set(spot.x, 0, spot.z);
+  g.position.set(spot.x, farH(spot.x, spot.z), spot.z);
   const ring = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.7, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x80deea, transparent: true, opacity: 0.85 }));
   ring.position.y = 0.07;
   const disc = new THREE.Mesh(new THREE.CircleGeometry(1.2, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x26c6da, transparent: true, opacity: 0.35 }));
@@ -2580,6 +2653,11 @@ const stones = SECTORS.map((s, i) => {
   }
   return { s, i, g, x: spot.x, z: spot.z, ring, big };
 });
+
+function refreshStones() {
+  stones.forEach((st) => { st.g.visible = sectorOpen(st.s); });
+  if (!$('worldMap').hidden) drawWorldMap();
+}
 
 function setWorldLevel(level) {
   worldState.level = Math.max(0, Math.min(WORLD_LEVELS.length - 1, level));
@@ -2660,7 +2738,9 @@ $('wmClose').onclick = () => { $('worldMap').hidden = true; };
 
 function drawWorldMap() {
   const cv = $('wmCanvas'), ctx = cv.getContext('2d'), S = cv.width;
-  const k = S / (2 * WORLD), toMap = (x, z) => [(x + WORLD) * k, (z + WORLD) * k];
+  // Sind schon ferne Inseln entdeckt, zeigt die Karte das ganze Meer
+  const farOpen = stones.some((st) => st.s.far && sectorOpen(st.s)), W = farOpen ? 950 : WORLD;
+  const k = S / (2 * W), toMap = (x, z) => [(x + W) * k, (z + W) * k];
   // Nebel über allem, was noch nicht offen ist
   const r = bounds.r;
   ctx.fillStyle = '#c9ced6';
@@ -2677,8 +2757,17 @@ function drawWorldMap() {
     ctx.fill();
   }
   ctx.textAlign = 'center';
+  if (farOpen) {
+    for (const st of stones) {
+      if (!st.s.far) continue;
+      const I = FAR.find((q) => q.id === st.s.island);
+      ctx.fillStyle = I.snow ? '#dfe9ee' : '#4f8a43';
+      ctx.beginPath(); ctx.arc(...toMap(I.x, I.z), I.r * k, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   for (const st of stones) {
     const open = sectorOpen(st.s);
+    if ((st.s.far && !farOpen) || (farOpen && !st.s.far && st.s.id !== 'burg')) continue;   // weit weg: nur Burg und Inseln beschriften
     const [sx, sy] = toMap(st.s.x, st.s.z), mx = Math.max(36, Math.min(S - 36, sx)), my = Math.max(14, Math.min(S - 24, sy));
     ctx.globalAlpha = open ? 1 : 0.55;
     ctx.font = '20px sans-serif';
@@ -2725,7 +2814,7 @@ function travelTo(p, i) {
   if (!p || !st || !sectorOpen(st.s) || p.dead || p.out || p.riding != null || p.boat != null) return;
   if (!stoneUnder(p, 2.5)) return;   // nur von einem Reisestein aus
   for (let k = 0; k < 5; k++) fxFloat('✨', '#80deea', { x: p.root.position.x + (Math.random() - 0.5) * 2, z: p.root.position.z + (Math.random() - 0.5) * 2 });
-  p.root.position.set(st.x, 0, st.z - 2.6);
+  p.root.position.set(st.x, farH(st.x, st.z - 2.6), st.z - 2.6);
   p.onStone = -1;
   p.camInit = false;
   fxSfx('magic');
@@ -2787,6 +2876,7 @@ function fortSpotProblem(f, x, z) {
   const H = FORT_HALF;
   if (Math.abs(x) > bounds.r - H - 4 || Math.abs(z) > bounds.r - H - 4) return 'Hier ist der Rand der Welt.';
   if (Math.abs(x - HOME.x) < 18 + H && Math.abs(z - HOME.z) < 18 + H) return 'Hier steht schon eure große Burg.';
+  for (let px = -H; px <= H; px += H) for (let pz = -H; pz <= H; pz += H) if (farH(x + px, z + pz) > 0.3) return 'Hier ist es zu hügelig.';
   if (Math.abs(x) < 42 + H && z < -38 + H && z > -125 - H) return 'Hier ist das Dorf vor der Schelmen-Burg.';
   if (nearVillage(x, z, H + 4)) return 'Hier ist ein Dorf.';
   if (nearFarm(x, z, H) || (x > 10 - H && x < 38 + H && z > 56 - H && z < 92 + H)) return 'Hier sind Stall und Bauernhof.';
@@ -3122,6 +3212,7 @@ function buildSnapshot() {
     dg: dragonSnapshot(),
     bo: boatSnapshot(),
     il: islandKey(),
+    fi: farKey(),
     ev: netEvents.splice(0),
   };
 }
@@ -3144,6 +3235,7 @@ function applySnapshot(s) {
   applyDragonSnapshot(s.dg, players);
   applyBoatSnapshot(s.bo, players);
   applyIslandKey(s.il);
+  if (s.fi) { const was = JSON.stringify(farKey()); applyFarKey(s.fi); if (JSON.stringify(farKey()) !== was) refreshStones(); }
   s.p.forEach((row, i) => {
     const p = players[i];
     if (!p) return;
@@ -3433,6 +3525,8 @@ const HELP = () => [
   ['🐉 Drache, Sternenfeuer und Korb', `Mit ${isTouch ? '🔄' : 'Q'} spuckt der Drache Sternenfeuer, das freche Schelme verzaubert. Das geht im Flug und am Boden: neben dem gelandeten Drachen stehen und ${isTouch ? '🔄' : 'Q'} drücken. In der Werkstatt gibt es den Drachenkorb 🧺. Lande, lauf mit deinen Tieren zum Drachen, dann hüpfen sie hinein (5 Hühner, 2 Kühe, 2 Wildschweine, 1 Reh). Bei deiner Festung oder beim Stall hüpfen sie wieder heraus.`],
   ['⛵ Boote und Inseln', `Hinter den Teichwiesen liegt ein großer See mit drei Schatzinseln 🎁. Am Westufer ist die Bootswerft ⚓: Dort baut ihr erst ein Floß 🛶 (${matText({ wood: 5 })}), dann ein Ruderboot 🚣 und zum Schluss ein Segelschiff ⛵. Jedes Boot ist schneller und stärker. Das Floß schafft nur ruhiges Wasser, das Ruderboot kommt durch hohe Wellen 🌊, nur das Segelschiff kommt durch den Strudel 🌀. Neben dem Boot ${talkKey()} drücken: einsteigen. Am Ufer nochmal: aussteigen. Was noch fehlt, steht im Rucksack 🎒.`],
   ['⚓ Hafen und Meer', 'Die ganze Welt ist eine Insel mit Strand rundherum. Ganz im Süden, unter Hügelhausen, ist der Hafen. Das grüne Ruderboot dort dürft ihr einfach nehmen. Segelschiff ⛵ und Dreimaster 🏴‍☠️ baut ihr im Hafen. Je weiter ihr hinausfahrt, desto höher die Wellen: Mit dem Ruderboot kommt ihr zur Muschelinsel, mit dem Segelschiff zum Möwenfelsen und nur mit dem Dreimaster durch den Sturm zur Pirateninsel.'],
+  ['🏝️ Ferne Inseln und Ritterboote', 'Weit draußen im Meer liegen drei ferne Inseln: die Sonneninsel 🌻, die Bergkrone 🏔️ und die Eisinsel ❄️. Nur der Dreimaster 🏴‍☠️ kommt so weit, und auf dem offenen Meer schiebt ihn ein kräftiger Wind. Folgt den Lichtstrahlen am Himmel! Draußen auf dem Meer zeigt die kleine Karte die Seekarte. Auf jeder Insel gibt es ein Dorf, Schätze und einen Reisestein. Die Ritterboote ⚔️ grüßen euch, wenn ihr nah heranfahrt.'],
+  ['🧗 Hügel, Berge und Klettergurt', 'Hügel könnt ihr einfach hochlaufen. Berge sind zu steil: Dafür braucht ihr einen Klettergurt 🧗 aus der Werkstatt. Mit ihm lauft ihr einfach gegen den Berg und klettert hoch, auch auf die Felsberge zu Hause. Über eine Kante lasst ihr euch am Seil wieder herunter.'],
   ['⛰️ Berge und Schätze', 'Die Berge sind aus Felsblöcken. Mit der Spitzhacke ⛏️ haust du Höhlen hinein. In den Bergen sind Schatztruhen 💎 versteckt. Wenn es glitzert, bist du ganz nah!'],
   ['🗺️ Weltkarte und Reisesteine', `Mit ${isTouch ? '🗺️' : 'M'} siehst du die Weltkarte. Die ganze Insel ist offen, rundherum ist Meer. Auf einem Reisestein (blauer Kreis) könnt ihr in ein anderes Gebiet reisen.`],
 ];
@@ -3619,6 +3713,7 @@ function makeSave() {
       rock: MASSIFS.map(dugKey),
       treasures,
       islands: islandKey(),
+      far: farKey(),
     });
   }
   s.villages = villageSave();
@@ -3662,6 +3757,8 @@ function applySave(s) {
     });
     if (s.trough !== undefined) { farm.trough = int(s.trough, 0, TROUGH_MAX); showTrough(farm.trough); }
     applyIslandKey(s.islands);
+    applyFarKey(s.far);
+    refreshStones();
     applyFieldKey(s.field);
     applyHouseKey(s.houses);
     applyFortKey(s.forts);
@@ -3788,7 +3885,7 @@ function continueFrom(s) {
 }
 
 // Zum Testen: mit ?debug in der Adresse kommt man an das Spiel heran
-if (location.search.includes('debug')) window.kic = { dragons: dragonDebug, boats: boatDebug, villages: { talkTo, pickDialog, save: villageSave, ...villageDebug }, players: () => players, items, TREES, CAVES, placeBuild, useTool, blockedSpot, solidAt, fallen, built, store, attack, makeSave, farm, animals, mowGrain, applySave, HOUSES, forts, fortAction, worldState, setWorldLevel, stones, travelTo, adventures, get treasures() { return treasures; },
+if (location.search.includes('debug')) window.kic = { dragons: dragonDebug, boats: boatDebug, villages: { talkTo, pickDialog, save: villageSave, ...villageDebug }, players: () => players, items, TREES, CAVES, placeBuild, useTool, blockedSpot, solidAt, fallen, built, store, attack, makeSave, far: farDebug, farKey, farH, rockTop, farm, animals, mowGrain, applySave, HOUSES, forts, fortAction, worldState, setWorldLevel, stones, travelTo, adventures, get treasures() { return treasures; },
   enemies, projectiles, shoot, lineBlocked, get wizard() { return wizard; }, PUZZLES, dragonList, fortFill, fortCap, tryBuild, sites };
 
 // ================= Spielschleife =================
@@ -3837,7 +3934,7 @@ function step(dt) {
       updateWizardLogic(dt);
       updateVillages(dt, players);
       updateDragons(dt, players);
-      if (kid) { updateBasket(); updateBoats(dt, players); }
+      if (kid) { updateBasket(); updateBoats(dt, players); updateFarIslands(dt, players); }
       updateItems(dt);
       poseItems(dt);
       enemies.forEach((e) => poseEnemy(e, dt));
@@ -3864,6 +3961,7 @@ function step(dt) {
     poseVillages(dt, players);
     poseDragons(dt, isSim());
     poseBoats(dt, isSim());
+    poseFarIslands(dt, players.map((q) => q.root.position));
     updateFallers(dt);
   }
   updateFrogs(dt);

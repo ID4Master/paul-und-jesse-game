@@ -3,7 +3,8 @@ import { std, mesh, circles, boxes, move, blocked, WORLD } from './util.js';
 import { addHouse, addWell, addHay, addFence, addFlag, HOME, ENEMY_CASTLE, POND, MOUNTAINS, HOUSES } from './world.js';
 import { makeHuman, animateHuman, makeAnimal, animateAnimal } from './characters.js';
 import { dirtTex } from './textures.js';
-import { VILLAGES, LAKE, PATHS, PATH_W, SEE, ISLANDS, COAST, coastPoint } from './map.js';
+import { VILLAGES, LAKE, PATHS, PATH_W, SEE, ISLANDS, COAST, coastPoint, FAR } from './map.js';
+import { drawSeaChart, useChart } from './islands.js';
 
 // ================= Drei neue Dörfer =================
 // Mühlbach (Westen): Wer hat den Erdbeerkuchen geklaut? Leute fragen und den Dieb finden.
@@ -12,6 +13,7 @@ import { VILLAGES, LAKE, PATHS, PATH_W, SEE, ISLANDS, COAST, coastPoint } from '
 
 const V = Object.fromEntries(VILLAGES.map((v) => [v.id, v]));
 const M = V.muehle, S = V.see, H = V.huegel;
+const FV = Object.fromEntries(FAR.map((I) => [I.id, { x: I.vx, z: I.vz }]));
 
 export const PUZZLES = [
   { id: 'cake', name: 'Der Kuchendieb von Mühlbach', icon: '🍰' },
@@ -278,6 +280,36 @@ const TALK = {
   bodo: () => directions('huegel', 'Willkommen in Hügelhausen! Ich bin Bauer Bodo. Oma Rosi hat Rätsel für dich, und Bäuerin Frieda sucht ihre Hühner.'),
 };
 
+// ---------- Ferne Inseln ----------
+const breadT = {};
+function giveBread(id, p, text) {
+  const now = performance.now() / 1000;
+  if ((breadT[id] || 0) > now) return page(text + ' Komm später wieder, dann ist das nächste Brot fertig.');
+  breadT[id] = now + 90;
+  const pos = p.root.position;
+  api.drop('bread', { x: pos.x + Math.sin(p.heading) * 1.2, z: pos.z + Math.cos(p.heading) * 1.2 });
+  return page(text + ' Hier, ein frisches Brot 🍞 für die lange Seefahrt!');
+}
+const harnessTip = () => (api.built('harness')
+  ? 'Du hast ja schon einen Klettergurt 🧗! Lauf einfach gegen den steilen Berg, dann kletterst du hoch. Oben lässt du dich am Seil wieder herunter.'
+  : 'Hügel kann jeder hochlaufen, aber Berge sind viel zu steil. Dafür braucht man einen Klettergurt 🧗. Den baut ihr in der Werkstatt eurer Burg aus Holz und Gold.');
+Object.assign(TALK, {
+  sunna: (p) => giveBread('sunna', p, 'Willkommen auf der Sonneninsel! 🌻 Hier scheint immer die Sonne, und auf den Hügeln wachsen die größten Sonnenblumen der Welt.'),
+  pit: () => more('Hallo! Ich bin Pit. Siehst du die Hügel? Die kann man ganz einfach hochlaufen, das ist mein Lieblingsspiel!',
+    () => page('Auf dem allerhöchsten Hügel, östlich vom Dorf, liegt ein Hügelschatz 🎁. Ich hab ihn von unten glitzern sehen. Lauf hoch und hol ihn dir!')),
+  ole: () => more('Moin! Ich bin Opa Ole. Früher bin ich mit den Ritterbooten ⚔️ über das ganze Meer gesegelt.',
+    () => page('Es gibt drei ferne Inseln: die Sonneninsel hier, die Bergkrone mit dem riesigen Berg und die eiskalte Eisinsel. Folgt den Lichtstrahlen am Himmel, dann findet ihr sie!')),
+  roland: () => more('Sei gegrüßt! Ich bin Ritter Roland von der Bergkrone. ⚔️ Siehst du den großen Berg? Ganz oben haben die Adler ihr Nest, und dort liegt ein großer Schatz.',
+    () => page(harnessTip())),
+  kuni: () => page('Ich bin Ritterin Kunigunde. Unsere Ritterboote ⚔️ fahren um alle Inseln und passen auf das Meer auf. Wenn ihr ihnen nahe kommt, grüßen euch die Ritter. Beim ersten Mal schenken sie euch sogar Gold!'),
+  gero: () => more('Ich bin Gero und werde später auch Ritter! 🛡️ Weißt du, was der Unterschied zwischen einem Hügel und einem Berg ist?',
+    () => page('Einen Hügel kannst du einfach hochlaufen. Einen Berg nicht, der ist viel zu steil. Da brauchst du einen Klettergurt, genau wie die Ritter!')),
+  sven: () => more('Grüß dich! Ich bin Sven, der Bergführer der Eisinsel. ❄️ Auf dem großen Schneeberg liegt ein Gipfelschatz, und vom Gipfel sieht man weit übers Meer.',
+    () => page(harnessTip())),
+  ida: (p) => giveBread('ida', p, 'Brrr, ist das kalt hier! Ich bin Ida und fange Fische durch ein Loch im Eis. 🐟'),
+  finn: () => page('Ich bin Finn! Zwischen den Hügeln im Süden der Insel gibt es eine Schneehöhle mit einem Schatz. Die Hügel kannst du einfach hochlaufen!'),
+});
+
 const RIDDLES = [
   { q: 'Es hat Zähne, aber es beißt nicht. Was ist das?', a: ['Ein Hund', 'Ein Kamm', 'Ein Hai'], ok: 1 },
   { q: 'Je mehr man davon wegnimmt, desto größer wird es. Was ist das?', a: ['Ein Loch', 'Ein Kuchen', 'Ein Berg'], ok: 0 },
@@ -314,6 +346,16 @@ const PEOPLE = [
   ['frieda', 'Bäuerin Frieda', H, 15.5, 4, Math.PI / 2, { shirt: 0xa1887f, pants: 0x5d4037, hair: 0xe65100, strawHat: true, band: 0xe53935 }],
   ['lina', 'Lina', H, -6, 5, 2.4, { shirt: 0xff80ab, pants: 0x00897b, hair: 0x212121, kid: true }],
   ['bodo', 'Bauer Bodo', H, -3, -20, 0, { shirt: 0x6d8b3a, pants: 0x4e342e, hair: 0x795548, strawHat: true, band: 0x6d4c41 }],
+  // ferne Inseln
+  ['sunna', 'Bäuerin Sunna', FV.sonne, -5, -2, 0.4, { shirt: 0xffb300, pants: 0x6d4c41, hair: 0xd84315, strawHat: true, band: 0xffeb3b }],
+  ['pit', 'Pit', FV.sonne, 5, -3, -0.6, { shirt: 0x8bc34a, pants: 0x3949ab, hair: 0xffcc80, kid: true }],
+  ['ole', 'Opa Ole', FV.sonne, -1, 4, Math.PI, { shirt: 0x1a237e, pants: 0x37474f, hair: 0xeeeeee }],
+  ['roland', 'Ritter Roland', FV.berg, -5, -2, 0.4, { shirt: 0xc62828, pants: 0x424242, hair: 0x4e342e, helmet: true, shield: true }],
+  ['kuni', 'Ritterin Kunigunde', FV.berg, 5, -3, -0.6, { shirt: 0x1565c0, pants: 0x424242, hair: 0xffca28, helmet: true, shield: true }],
+  ['gero', 'Knappe Gero', FV.berg, -1, 4, Math.PI, { shirt: 0xffd54f, pants: 0x5d4037, hair: 0x6d4c41, kid: true }],
+  ['sven', 'Bergführer Sven', FV.eis, -5, -2, 0.4, { shirt: 0xd32f2f, pants: 0x263238, hair: 0xffe082, hood: 0x0277bd }],
+  ['ida', 'Eisfischerin Ida', FV.eis, 5, -3, -0.6, { shirt: 0x4dd0e1, pants: 0x37474f, hair: 0x3e2723, hood: 0xeceff1 }],
+  ['finn', 'Finn', FV.eis, -1, 4, Math.PI, { shirt: 0x7e57c2, pants: 0x1565c0, hair: 0xfff176, kid: true, hood: 0x7e57c2 }],
 ];
 
 function nameSprite(text) {
@@ -836,8 +878,11 @@ const mapT = [0, 0];
 export function drawMinimap(i, players, dt, extra = []) {
   if ((mapT[i] -= dt) > 0) return;
   mapT[i] = 0.15;
-  if (!mapBase) mapBase = drawMapBase();
   const ctx = mapEls[i].getContext('2d');
+  // weit draußen auf dem Meer: Seekarte mit den fernen Inseln
+  const me = players[i];
+  if (me && useChart(me.root.position.x, me.root.position.z)) { drawSeaChart(ctx, MAP_PX, players, i, extra); return; }
+  if (!mapBase) mapBase = drawMapBase();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(mapBase, 0, 0);
   ctx.scale(2, 2);

@@ -23,7 +23,7 @@ export const WERFT = { x1: 73, x2: 82.5, z1: 42, z2: 62 };
 
 // Die ganze Welt ist eine Insel: rundherum Strand und Meer. Die Küste ist ein Quadrat mit runden Ecken,
 // das mit ein paar Wellen ausgebeult wird, damit es wie eine echte Insel aussieht. Nur beim Hafen ist sie gerade.
-export const COAST = { c: 286, r: 95, beach: 9, limit: 400 };
+export const COAST = { c: 286, r: 95, beach: 9, limit: 900 };
 export function coastWobble(a) {
   const w = 5 + 9 * Math.sin(3 * a + 1) + 6 * Math.sin(5 * a + 2) + 3.5 * Math.sin(11 * a + 0.5) + 2 * Math.sin(17 * a + 4);
   let d = Math.abs(a - Math.PI / 2);   // Hafen im Süden (+z)
@@ -110,3 +110,74 @@ export const SECTORS = [
 ];
 // Ab welcher Stufe ist ein Gebiet offen?
 export const sectorLevel = (s) => WORLD_LEVELS.findIndex((r) => Math.max(Math.abs(s.sx), Math.abs(s.sz)) + 8 < r && Math.max(Math.abs(s.x), Math.abs(s.z)) < r + 10);
+
+// ================= Ferne Inseln weit draußen im Meer =================
+// Mit dem Dreimaster erreicht man drei weitere Inseln. Jede hat ein Dorf, aber jede ist anders gebaut:
+// Hügel kann man hochlaufen, Berge sind zu steil: dafür braucht man einen Klettergurt.
+// Alle Maße relativ zur Inselmitte. hills: [dx, dz, Radius, Höhe] (sanft), mounts: [dx, dz, Radius, Höhe, Gipfelplatz] (steil)
+export const FAR = [
+  { id: 'sonne', name: 'Sonneninsel', icon: '🌻', x: 600, z: 190, r: 64, seed: 1.1, beam: 0xffd54f,
+    village: { dx: -34, dz: 8, r: 15 }, ground: 0x5aa83c,
+    hills: [[8, -22, 17, 7], [22, 14, 15, 6], [-4, 30, 13, 5], [30, -20, 11, 4.5], [-18, -26, 12, 4], [4, 6, 9, 3]],
+    mounts: [],
+    chests: [{ id: 'huegel', name: 'Hügelschatz', dx: 8, dz: -22, loot: ['gold', 'gold', 'gold', 'gold', 'star', 'star', 'bread', 'life'] }] },
+  { id: 'berg', name: 'Bergkrone', icon: '🏔️', x: 40, z: 660, r: 72, seed: 2.3, beam: 0xff7043,
+    village: { dx: -10, dz: -46, r: 16 }, ground: 0x4f8f3a,
+    hills: [[-36, 4, 14, 5], [34, -26, 13, 5], [-24, 38, 12, 4]],
+    mounts: [[6, 10, 30, 36, 3.6]],
+    chests: [{ id: 'adler', name: 'Adlernest', dx: 6, dz: 10, peak: true, loot: ['gold', 'gold', 'gold', 'gold', 'gold', 'gold', 'star', 'star', 'star', 'life', 'life'] }] },
+  { id: 'eis', name: 'Eisinsel', icon: '❄️', x: -600, z: 250, r: 62, seed: 3.7, beam: 0x80deea, snow: true,
+    village: { dx: 34, dz: 10, r: 14 }, ground: 0x8fae9a,
+    hills: [[10, 30, 13, 5], [-8, 36, 11, 4], [16, -6, 10, 4]],
+    mounts: [[-16, -12, 22, 26, 3.2], [-34, 22, 14, 15, 2.6]],
+    chests: [{ id: 'gipfel', name: 'Gipfelschatz', dx: -16, dz: -12, peak: true, loot: ['gold', 'gold', 'gold', 'gold', 'star', 'star', 'star', 'life'] },
+      { id: 'tal', name: 'Schneehöhle', dx: 10, dz: 30, loot: ['gold', 'gold', 'star', 'bread'] }] },
+];
+for (const I of FAR) {
+  I.vx = I.x + I.village.dx; I.vz = I.z + I.village.dz;
+  for (const c of I.chests) { c.x = I.x + c.dx; c.z = I.z + c.dz; c.island = I; }
+}
+// Umriss: Radius in Richtung a (etwas gewellt, damit es nach Insel aussieht)
+const farR = (I, a) => I.r * (1 + 0.1 * Math.sin(3 * a + I.seed) + 0.06 * Math.sin(5 * a + 2 * I.seed) + 0.03 * Math.sin(9 * a + 3 * I.seed));
+// Abstand zur Küste der nächsten fernen Insel: kleiner 0 = Land
+export function farDist(x, z) {
+  let best = Infinity;
+  for (const I of FAR) {
+    const dx = x - I.x, dz = z - I.z;
+    if (Math.abs(dx) > I.r * 1.4 + 40 || Math.abs(dz) > I.r * 1.4 + 40) { best = Math.min(best, Math.hypot(dx, dz) - I.r * 1.2); continue; }
+    best = Math.min(best, Math.hypot(dx, dz) - farR(I, Math.atan2(dz, dx)));
+  }
+  return best;
+}
+export const farIsland = (x, z, extra = 0) => FAR.find((I) => Math.hypot(x - I.x, z - I.z) < I.r * 1.25 + extra);
+const smooth = (a, b, t) => { const k = Math.max(0, Math.min(1, (t - a) / (b - a))); return k * k * (3 - 2 * k); };
+// Gelände-Höhe auf den fernen Inseln (überall sonst 0)
+export function farH(x, z) {
+  const I = farIsland(x, z);
+  if (!I) return 0;
+  const dx = x - I.x, dz = z - I.z;
+  const coast = Math.hypot(dx, dz) - farR(I, Math.atan2(dz, dx));
+  if (coast > -3) return 0;
+  let h = 0;
+  for (const [hx, hz, r, hh] of I.hills) {
+    const d = Math.hypot(dx - hx, dz - hz) / r;
+    if (d < 1) h = Math.max(h, hh * (0.5 + 0.5 * Math.cos(Math.PI * d)));
+  }
+  for (const [mx, mz, r, hh, top] of I.mounts) {
+    const ex = dx - mx, ez = dz - mz, a = Math.atan2(ez, ex);
+    const R = r * (1 + 0.1 * Math.sin(4 * a + I.seed) + 0.06 * Math.sin(7 * a + 1));
+    const d = Math.hypot(ex, ez);
+    if (d < R) h = Math.max(h, d < top ? hh : hh * Math.pow((R - d) / (R - top), 0.9));
+  }
+  // flach am Strand und im Dorf
+  h *= smooth(-3, -16, coast);
+  const vd = Math.hypot(x - I.vx, z - I.vz);
+  h *= smooth(I.village.r, I.village.r + 9, vd);
+  return Math.max(0, h);
+}
+// Ist es hier zu steil zum Hochlaufen? (Hügel gehen, Berge nicht)
+export const STEEP = 0.95;
+export function farSlope(x, z) {
+  const e = 0.6;
+  return Math.hypot(farH(x + e, z) - farH(x - e, z), farH(x, z + e) - farH(x, z - e)) / (2 * e);
+}

@@ -1,6 +1,7 @@
 import * as THREE from '../lib/three.module.js';
 import { std, mesh, blocked, boxes } from './util.js';
 import { brickTex } from './textures.js';
+import { farH, farSlope, STEEP as FAR_STEEP } from './map.js';
 
 // ================= Wehrgang, Treppe und Festturm zum Hochlaufen =================
 // Begehbare Flächen über dem Boden. Wer oben ist, bleibt auf den Flächen (man fällt nicht herunter)
@@ -67,10 +68,20 @@ function tallBlocked(x, z, h) {
   return false;
 }
 
-// Höchste Fläche, die man von Höhe y aus erreicht (oder null, wenn man dort nicht stehen kann)
-export function floorAt(x, z, y) {
+// Felsberge aus Blöcken (rocks.js): main.js trägt hier ein, wie hoch der Fels an einer Stelle ist
+// top(x, z): Oberkante der Felssäule oder null, cave(x, z): steht man hier in einer gegrabenen Höhle?
+export const rockHooks = { top: () => null, cave: () => false };
+
+// Höchste Fläche, die man von Höhe y aus erreicht (oder null, wenn man dort nicht stehen kann).
+// climb: mit Klettergurt geht es auch steile Berghänge hoch.
+export function floorAt(x, z, y, climb = false) {
   let best = null;
-  if (y <= STEP && !blocked(x, z, R)) best = 0;
+  // Boden: auf den fernen Inseln gibt es Hügel (hochlaufen) und Berge (zu steil, außer mit Klettergurt)
+  const g = farH(x, z);
+  if (Math.abs(g - y) <= STEP && !blocked(x, z, R) && (g <= y + 0.02 || climb || farSlope(x, z) < FAR_STEEP)) best = g;
+  // oben auf einem Felsberg (dort kommt man nur mit dem Klettergurt hin)
+  const rt = rockHooks.top(x, z);
+  if (rt !== null && Math.abs(rt - y) <= STEP && (best === null || rt > best)) best = rt;
   for (const s of surfaces) {
     if (!on(s)) continue;
     const h = surfaceHeight(s, x, z, y);
@@ -80,15 +91,79 @@ export function floorAt(x, z, y) {
   return best;
 }
 
-// Wie move() aus util.js, aber mit Treppen, Wehrgang und Turm
-export function moveClimb(obj, dx, dz) {
+// Wohin klettert man mit dem Klettergurt? Oberkante von Fels oder Berg an dieser Stelle (null: Mauer, Haus, Meer ...)
+function climbTop(x, z) {
+  const rt = rockHooks.top(x, z);
+  if (rt !== null) return rt;
+  if (blocked(x, z, 0.05)) return null;
+  return farH(x, z);
+}
+
+// Höchster Boden unter den Füßen (zum Herunterlassen am Seil)
+function floorBelow(x, z, y) {
+  let best = farH(x, z);
+  const rt = rockHooks.top(x, z);
+  if (rt !== null && rt <= y + 0.01) best = Math.max(best, rt);
+  for (const s of surfaces) {
+    if (!on(s)) continue;
+    const h = surfaceHeight(s, x, z, y);
+    if (h !== null && h <= y + 0.01) best = Math.max(best, h);
+  }
+  return best;
+}
+
+// Wie move() aus util.js, aber mit Treppen, Wehrgang und Turm.
+// Mit Klettergurt (climb) klettert man Felsen und steile Berge hoch und seilt sich wieder ab.
+// Gibt 0 (nichts), 1 (gelaufen) oder 2 (geklettert) zurück.
+export function moveClimb(obj, dx, dz, climb = false) {
   const p = obj.position;
-  let moved = false;
-  let h = floorAt(p.x + dx, p.z, p.y);
-  if (h !== null) { p.x += dx; p.y = h; moved = true; }
-  h = floorAt(p.x, p.z + dz, p.y);
-  if (h !== null) { p.z += dz; p.y = h; moved = true; }
-  return moved;
+  const gNow = farH(p.x, p.z);
+  if (p.y < gNow - 0.05) p.y = gNow;   // steckt man im Boden (z. B. nach dem Hinbeamen), wieder obendrauf
+  if (climb && p.y < 2.6 && rockHooks.cave(p.x, p.z)) climb = false;   // in der Höhle ist über einem nur Fels
+  let res = 0;
+  const step = (nx, nz, d) => {
+    const h = floorAt(nx, nz, p.y, climb);
+    if (h !== null) {
+      if (climb && h > p.y + 0.01 && farSlope(nx, nz) >= FAR_STEEP) res = 2;
+      else res = Math.max(res, 1);
+      p.x = nx; p.z = nz; p.y = h; obj.userData.cling = false;
+      return;
+    }
+    if (!climb || !d) return;
+    const top = climbTop(nx, nz);
+    if (top === null || top - p.y > 6) return;
+    if (top > p.y) {
+      // an der Wand hoch
+      p.y = Math.min(top, p.y + Math.abs(d) * 1.1);
+      res = 2;
+      obj.userData.cling = true;
+      if (top - p.y <= STEP) { p.x = nx; p.z = nz; p.y = top; }
+    } else {
+      // über die Kante: weiter oben bleiben, settle() lässt einen dann am Seil herunter
+      p.x = nx; p.z = nz;
+      res = Math.max(res, 1);
+      obj.userData.cling = false;
+    }
+  };
+  step(p.x + dx, p.z, dx);
+  step(p.x, p.z + dz, dz);
+  return res;
+}
+
+// Wer über einer Kante hängt (und sich nicht festhält), lässt sich langsam herunter
+export function settle(obj, dt) {
+  const p = obj.position;
+  if (p.y <= 0.001 || obj.userData.cling) return false;
+  const below = floorBelow(p.x, p.z, p.y);
+  if (below >= p.y - 0.01) return false;
+  p.y = Math.max(below, p.y - dt * 7);
+  return true;
+}
+
+// Bodenhöhe für Kamera und Gegenstände: ferne Inseln und Felsberge
+export function groundTop(x, z) {
+  const rt = rockHooks.top(x, z);
+  return Math.max(farH(x, z), rt === null ? 0 : rt);
 }
 
 // Für die Kamera: steht hier etwas Hohes, das über Höhe y hinausragt?

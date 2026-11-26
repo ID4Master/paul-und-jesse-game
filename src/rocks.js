@@ -249,3 +249,12 @@ export function applyDugKey(M, key) {
 export function resetMassif(M) {
   for (const c of M.cells) setCellSolid(M, c, true);
 }
+
+// Oberkante des Felsbergs an dieser Stelle (oben drauf kommt man mit dem Klettergurt), sonst null
+export function rockTop(x, z) {
+  for (const M of MASSIFS) {
+    const c = gridCell(M, x, z);
+    if (c) return c.H + (c.H > M.m.h * 0.6 ? 0.45 : 0.05);
+  }
+  return null;
+}

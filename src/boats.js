@@ -4,7 +4,7 @@
 // Auf dem Meer gilt: je weiter draußen, desto höher die Wellen. Auf den Inseln im See und im Meer wartet je eine Schatztruhe.
 import * as THREE from '../lib/three.module.js';
 import { std, mesh, blockers } from './util.js';
-import { SEE, ISLANDS, WERFT, COAST, coastDist, coastPoint, HARBOR, SEA_ISLANDS, SEA_ZONES } from './map.js';
+import { SEE, ISLANDS, WERFT, COAST, coastDist, coastPoint, HARBOR, SEA_ISLANDS, SEA_ZONES, farDist, farH } from './map.js';
 
 let api = null;
 let time = 0;
@@ -20,7 +20,9 @@ export const BOAT_TYPES = {
 };
 const onPier = (x, z) => z > HARBOR.z1 && HARBOR.piers.some((q) => Math.abs(x - q.x) < q.w - 0.05 && z < q.z2 + 0.2);
 // Ist hier Meer? (m wie bei isWater)
-export const isSea = (x, z, m = 0) => coastDist(x, z) > -m && SEA_ISLANDS.every((i) => Math.hypot(x - i.x, z - i.z) > i.r - m);
+export const isSea = (x, z, m = 0) => coastDist(x, z) > -m && SEA_ISLANDS.every((i) => Math.hypot(x - i.x, z - i.z) > i.r - m) && farDist(x, z) > -m;
+// Was sonst noch auf dem Meer fährt (die Ritterboote aus islands.js): { x, z, r }
+export const seaMovers = [];
 const IDS = Object.keys(BOAT_TYPES);
 // Steg von der Bootswerft ins Wasser (darauf kann man laufen)
 const STEG = { x1: 82.4, x2: 90, z: 49.3, w: 0.9 };
@@ -43,6 +45,11 @@ function boatBlock(b, x, z) {
     if (Math.max(Math.abs(x), Math.abs(z)) > COAST.limit - br) return 'edge';
     for (const i of SEA_ISLANDS) if (Math.hypot(x - i.x, z - i.z) < i.r + br * 0.75) return 'shore';
     for (const q of HARBOR.piers) if (Math.abs(x - q.x) < q.w + br * 0.6 && z < q.z2 + br * 0.5) return 'shore';
+    if (farDist(x, z) < br * 0.75) return 'shore';   // ferne Inseln
+    for (const o of seaMovers) {
+      const min = br + o.r - 0.4, next = Math.hypot(x - o.x, z - o.z);
+      if (next < min && next < Math.hypot(b.x - o.x, b.z - o.z)) return 'knight';
+    }
     if (T.power <= 2 && out > SEA_ZONES[0]) return 'waves';
     if (T.power === 3 && out > SEA_ZONES[1]) return 'storm';
     return boatHit(b, x, z);
@@ -140,7 +147,7 @@ function sailTexture(pirate = false) {
   return t;
 }
 
-function makeShip(color = 0x1565c0, masts = 1) {
+export function makeShip(color = 0x1565c0, masts = 1, sailMap = null) {
   const g = new THREE.Group();
   const hull = new THREE.Mesh(hullGeo(1.5, 6.2, 1.2), [std(0xb08a5c), std(color)]);
   hull.castShadow = true;
@@ -151,7 +158,7 @@ function makeShip(color = 0x1565c0, masts = 1) {
   const mast = mesh(new THREE.CylinderGeometry(0.1, 0.13, 7, 8), darkWood, 0, 4.5, 0.6);
   g.add(mast, mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.8, 6), darkWood, 0, 2.6, 1.2));
   g.children[g.children.length - 1].rotation.z = Math.PI / 2;
-  const sailMat = new THREE.MeshStandardMaterial({ map: sailTexture(masts > 1), side: THREE.DoubleSide, roughness: 0.9 });
+  const sailMat = new THREE.MeshStandardMaterial({ map: sailMap || sailTexture(masts > 1), side: THREE.DoubleSide, roughness: 0.9 });
   const sail = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 3.8, 6, 1), sailMat);
   sail.position.set(0, 4.6, 0.75);
   sail.castShadow = true;
@@ -195,7 +202,7 @@ function swirlTexture() {
   return tex;
 }
 
-function makeChest() {
+export function makeChest() {
   const g = new THREE.Group();
   g.add(mesh(new THREE.BoxGeometry(1.1, 0.6, 0.7), std(0x8d5a2b), 0, 0.3, 0));
   const lid = new THREE.Group();
@@ -210,13 +217,13 @@ function makeChest() {
   return g;
 }
 
-function addPalm(scene, x, z) {
+export function addPalm(scene, x, z, y = 0) {
   const trunk = std(0x8d6e4a), leaf = std(0x43a047, { side: THREE.DoubleSide });
-  for (let k = 0; k < 5; k++) scene.add(mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.9, 7), trunk, x + k * 0.12, 0.5 + k * 0.85, z));
+  for (let k = 0; k < 5; k++) scene.add(mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.9, 7), trunk, x + k * 0.12, y + 0.5 + k * 0.85, z));
   for (let k = 0; k < 6; k++) {
     const l = mesh(new THREE.ConeGeometry(0.35, 2.2, 4), leaf, 0, 0, 0);
     const a = (k / 6) * Math.PI * 2;
-    l.position.set(x + 0.6 + Math.sin(a) * 0.9, 4.5, z + Math.cos(a) * 0.9);
+    l.position.set(x + 0.6 + Math.sin(a) * 0.9, y + 4.5, z + Math.cos(a) * 0.9);
     l.rotation.set(Math.cos(a) * 1.2, 0, -Math.sin(a) * 1.2);
     scene.add(l);
   }
@@ -508,7 +515,7 @@ function leave(b, p) {
   b.rider = -1;
   b.v = 0;
   p.boat = null;
-  p.root.position.set(s.x, 0, s.z);
+  p.root.position.set(s.x, farH(s.x, s.z), s.z);
   p.holdAtk = true;
   p.cooldown = Math.max(p.cooldown || 0, 0.4);
   p.camInit = false;
@@ -534,7 +541,10 @@ export function boatSail(p, dt) {
     api.sfx('horn');
     api.float('📯 Tuuut!', '#ffffff', { x: b.x, z: b.z });
   } else if (p.swapReq && T.sit && b.hintT < time) { b.hintT = time + 4; api.msg(p.index, `${T.icon} Nur Segelschiffe haben eine Tröte 📯.`, 2500); }
-  const want = inp.fwd > 0 ? inp.fwd * T.speed : inp.fwd * T.speed * 0.4;
+  // Auf dem offenen Meer weit draußen bläst ein kräftiger Wind: der Dreimaster ist dort viel schneller
+  const wind = T.power >= 4 && coastDist(b.x, b.z) > 60 && farDist(b.x, b.z) > 25 ? 1.7 : 1;
+  if (wind > 1 && !b.windSaid) { b.windSaid = true; api.msg(p.index, '🌬️ Auf dem offenen Meer bläst ein kräftiger Wind! Der Dreimaster fliegt nur so dahin. Folgt den Leuchtfeuern zu den fernen Inseln!', 5000); }
+  const want = inp.fwd > 0 ? inp.fwd * T.speed * wind : inp.fwd * T.speed * 0.4;
   b.v += (want - b.v) * Math.min(1, dt * T.acc);
   b.yaw += inp.turn * T.turn * dt * (0.55 + 0.45 * Math.min(1, Math.abs(b.v) / T.speed)) * (b.v < -0.2 ? -1 : 1);
   const dx = Math.sin(b.yaw) * b.v * dt, dz = Math.cos(b.yaw) * b.v * dt;
@@ -556,6 +566,7 @@ export function boatSail(p, dt) {
       else if (why === 'waves' && T.sea) api.msg(p.index, `🌊 Weiter draußen sind die Wellen zu hoch für das Ruderboot! Mit einem Segelschiff ⛵ aus dem Hafen kommst du weiter.`, 4500);
       else if (why === 'storm') api.msg(p.index, '⛈️ Da draußen tobt der Sturm! Nur der Dreimaster 🏴‍☠️ ist stark genug. Den baut ihr im Hafen.', 4500);
       else if (why === 'edge') api.msg(p.index, '🌫️ Weiter draußen ist nur noch Nebel. Dreh um!', 3000);
+      else if (why === 'knight') api.msg(p.index, '⚔️ Vorsicht, ein Ritterboot! Fahr außen herum.', 3000);
       else if (why === 'shore') api.msg(p.index, `⚓ Ufer! Drück ${api.talkKey()} zum Aussteigen.`, 3000);
     }
   }
@@ -567,6 +578,16 @@ export function boatSail(p, dt) {
 
 // Truhen auf den Inseln öffnen (nur auf dem Gerät, das das Spiel rechnet)
 export function updateBoats(dt, players) {
+  // Ritterboote fahren ihre Runde: wer im Weg ist, wird von der Bugwelle sanft zur Seite geschoben
+  for (const b of boats) {
+    if (!b.built || !BOAT_TYPES[b.type].sea) continue;
+    for (const o of seaMovers) {
+      const dx = b.x - o.x, dz = b.z - o.z, d = Math.hypot(dx, dz) || 0.01, min = BOAT_TYPES[b.type].r + o.r;
+      if (d >= min) continue;
+      const k = Math.min(min - d, dt * 8) / d, nx = b.x + dx * k, nz = b.z + dz * k;
+      if (coastDist(nx, nz) > BOAT_TYPES[b.type].r && farDist(nx, nz) > BOAT_TYPES[b.type].r) { b.x = nx; b.z = nz; }
+    }
+  }
   for (const b of boats) {
     if (b.rider < 0) { b.v *= Math.max(0, 1 - dt * 2); continue; }
     const p = players[b.rider];

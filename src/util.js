@@ -1,4 +1,5 @@
 import * as THREE from '../lib/three.module.js';
+import { farDist } from './map.js';
 
 export const WORLD = 300;   // halbe Kantenlänge der Welt (doppelt so groß wie früher)
 // Wie weit man gerade gehen kann: die Welt wächst im Spiel (Nebelwand am Rand), höchstens bis WORLD
@@ -38,7 +39,7 @@ export const blockers = [];
 export function blocked(x, z, r) {
   // Ist die ganze Welt offen, hält das Meer alle auf (siehe boats.js). Inseln im Meer liegen weiter draußen.
   if (bounds.r < WORLD && (Math.abs(x) > bounds.r - 2 || Math.abs(z) > bounds.r - 2)) return true;
-  if (Math.abs(x) > WORLD + 60 || Math.abs(z) > WORLD + 60) return true;
+  if ((Math.abs(x) > WORLD + 60 || Math.abs(z) > WORLD + 60) && farDist(x, z) > 2) return true;   // ferne Inseln liegen weit draußen
   for (const c of circles) {
     const dx = x - c.x, dz = z - c.z;
     if (dx * dx + dz * dz < (c.r + r) ** 2) return true;
@@ -53,7 +54,7 @@ export function blocked(x, z, r) {
 // Nur große feste Dinge (Mauern, Häuser, Türme, Berge), nicht Bäume.
 // Wichtig für Kamera und Pfeile.
 export function solidAt(x, z) {
-  if (Math.abs(x) > bounds.r || Math.abs(z) > bounds.r) return true;
+  if ((Math.abs(x) > bounds.r || Math.abs(z) > bounds.r) && farDist(x, z) > 2) return true;
   for (const b of boxes) {
     if (x > b.x1 && x < b.x2 && z > b.z1 && z < b.z2) return true;
   }
