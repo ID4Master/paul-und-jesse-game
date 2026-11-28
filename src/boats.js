@@ -38,7 +38,7 @@ export const isWater = (x, z, m = 0) =>
 
 // Darf das Boot hier fahren? Gibt '' zurück oder warum nicht.
 function boatBlock(b, x, z) {
-  const T = BOAT_TYPES[b.type], br = T.r;
+  const T = BOAT_TYPES[b.type], br = T.r, power = T.power + (b.lvl >= 2 ? 1 : 0);   // starker Rumpf: kommt durch höhere Wellen
   if (T.sea) {
     const out = coastDist(x, z);
     if (out < br * 0.75) return 'shore';
@@ -50,15 +50,15 @@ function boatBlock(b, x, z) {
       const min = br + o.r - 0.4, next = Math.hypot(x - o.x, z - o.z);
       if (next < min && next < Math.hypot(b.x - o.x, b.z - o.z)) return 'knight';
     }
-    if (T.power <= 2 && out > SEA_ZONES[0]) return 'waves';
-    if (T.power === 3 && out > SEA_ZONES[1]) return 'storm';
+    if (power <= 2 && out > SEA_ZONES[0]) return 'waves';
+    if (power === 3 && out > SEA_ZONES[1]) return 'storm';
     return boatHit(b, x, z);
   }
   if (Math.hypot(x - SEE.x, z - SEE.z) > SEE.r - br * 0.75) return 'shore';
   for (const i of ISLANDS) {
     const d = Math.hypot(x - i.x, z - i.z);
     if (d < i.r + br * 0.75) return 'shore';
-    if (i.rough >= T.power && d < i.ring + br * 0.5) return i.rough === 1 ? 'waves' : 'swirl';
+    if (i.rough >= power && d < i.ring + br * 0.5) return i.rough === 1 ? 'waves' : 'swirl';
   }
   if (x < STEG.x2 + br * 0.5 && Math.abs(z - STEG.z) < STEG.w + br * 0.6) return 'shore';   // Steg
   return boatHit(b, x, z);
@@ -323,7 +323,7 @@ function ringShape(outer, inner) {
   let sh;
   if (outer === null) {
     sh = new THREE.Shape();
-    const B = 1200;
+    const B = 1500;
     sh.moveTo(-B, -B); sh.lineTo(B, -B); sh.lineTo(B, B); sh.lineTo(-B, B); sh.closePath();
   } else sh = coastLine(new THREE.Shape(), outer);
   sh.holes.push(coastLine(new THREE.Path(), inner));
@@ -447,7 +447,10 @@ export function initBoats(scene, a) {
     root.add(m);
     root.visible = false;
     scene.add(root);
-    boats.push({ k, type, root, m, built: false, rider: -1, x: T.dock.x, z: T.dock.z, yaw: T.dock.yaw, v: 0, prevAtk: true, hintT: 0, hornT: 0, row: 0 });
+    const b = { k, type, root, m, built: false, rider: -1, x: T.dock.x, z: T.dock.z, yaw: T.dock.yaw, v: 0, prevAtk: true, hintT: 0, hornT: 0, row: 0, lvl: 0, shownLvl: -1 };
+    b.deck = makeDeckPad(type);
+    m.add(b.deck);
+    boats.push(b);
     if (T.free) boatBuilt(type);
   });
 }
@@ -531,7 +534,8 @@ export function boatSail(p, dt) {
   const pressed = inp.attack && !b.prevAtk;
   b.prevAtk = inp.attack;
   if (pressed && leave(b, p)) return true;
-  if (p.swapReq && b.type === 'dreimaster' && b.hornT < time) {
+  if (p.fortReq) { p.fortReq = false; upgradeBoat(b, p); }
+  if (p.swapReq && (b.type === 'dreimaster' || b.lvl >= 3) && b.hornT < time) {
     // Feuerwerk aus der Sternenkanone
     b.hornT = time + 1.5;
     api.sfx('poof');
@@ -543,8 +547,9 @@ export function boatSail(p, dt) {
   } else if (p.swapReq && T.sit && b.hintT < time) { b.hintT = time + 4; api.msg(p.index, `${T.icon} Nur Segelschiffe haben eine Tröte 📯.`, 2500); }
   // Auf dem offenen Meer weit draußen bläst ein kräftiger Wind: der Dreimaster ist dort viel schneller
   const wind = T.power >= 4 && coastDist(b.x, b.z) > 60 && farDist(b.x, b.z) > 25 ? 1.7 : 1;
-  if (wind > 1 && !b.windSaid) { b.windSaid = true; api.msg(p.index, '🌬️ Auf dem offenen Meer bläst ein kräftiger Wind! Der Dreimaster fliegt nur so dahin. Folgt den Leuchtfeuern zu den fernen Inseln!', 5000); }
-  const want = inp.fwd > 0 ? inp.fwd * T.speed * wind : inp.fwd * T.speed * 0.4;
+  if (wind > 1 && !b.windSaid) { b.windSaid = true; api.msg(p.index, '🌬️ Auf dem offenen Meer bläst ein kräftiger Wind! Der Dreimaster fliegt nur so dahin. Die Seekarte oben rechts zeigt euch die fernen Inseln!', 5000); }
+  const fast = BOAT_UP[0].speed ** (b.lvl >= 1 ? 1 : 0) * BOAT_UP[2].speed ** (b.lvl >= 3 ? 1 : 0);   // großes Segel, Drachenkopf
+  const want = inp.fwd > 0 ? inp.fwd * T.speed * wind * fast : inp.fwd * T.speed * 0.4;
   b.v += (want - b.v) * Math.min(1, dt * T.acc);
   b.yaw += inp.turn * T.turn * dt * (0.55 + 0.45 * Math.min(1, Math.abs(b.v) / T.speed)) * (b.v < -0.2 ? -1 : 1);
   const dx = Math.sin(b.yaw) * b.v * dt, dz = Math.cos(b.yaw) * b.v * dt;
@@ -618,6 +623,8 @@ export function poseBoats(dt, sim) {
     const bob = Math.sin(time * 1.6 + b.k * 2) * 0.05;
     b.root.position.set(b.x, (b.type === 'ship' ? -0.35 : -0.12) + bob, b.z);
     b.root.rotation.set(Math.sin(time * 1.2 + b.k) * 0.03, b.yaw, Math.sin(time * 1.4 + b.k) * 0.04 - b.v * 0.004);
+    if (b.shownLvl !== b.lvl) showUpgrades(b);
+    if (b.deck) b.deck.userData.glow.material.opacity = 0.55 + Math.sin(time * 3) * 0.25;
     const u = b.m.userData;
     if (u.oars) for (const o of u.oars) { const ph = b.row * 1.4; o.piv.rotation.y = o.s * Math.sin(ph) * 0.6; o.piv.rotation.z = o.s * (Math.cos(ph) * 0.25); }
     if (u.flag) u.flag.rotation.x = Math.sin(time * 6 + b.k) * 0.25;
@@ -693,13 +700,14 @@ export function applyIslandKey(k) {
 }
 export const islandsLooted = () => chests.filter((c) => c.open).length;
 const r2 = (v) => Math.round(v * 100) / 100;
-export const boatSnapshot = () => boats.map((b) => [b.built ? 1 : 0, b.rider, r2(b.x), r2(b.z), r2(b.yaw), r2(b.v)]);
+export const boatSnapshot = () => boats.map((b) => [b.built ? 1 : 0, b.rider, r2(b.x), r2(b.z), r2(b.yaw), r2(b.v), b.lvl]);
 export function applyBoatSnapshot(rows, players) {
   if (!rows) return;
   for (const p of players) p.boat = null;
-  rows.forEach(([on, rider, x, z, yaw, v], k) => {
+  rows.forEach(([on, rider, x, z, yaw, v, lvl], k) => {
     const b = boats[k];
     if (!b) return;
+    b.lvl = lvl || 0;
     if (!b.built && on) { b.x = x; b.z = z; b.yaw = yaw; }
     b.built = !!on;
     b.rider = rider;
@@ -710,8 +718,113 @@ export function applyBoatSnapshot(rows, players) {
 
 export function resetBoats(players) {
   for (const p of players) p.boat = null;
-  for (const b of boats) { b.rider = -1; boatBuilt(b.type, !!BOAT_TYPES[b.type].free); }
+  for (const b of boats) { b.rider = -1; b.lvl = 0; boatBuilt(b.type, !!BOAT_TYPES[b.type].free); }
   for (const c of chests) c.open = false;
+}
+
+// ---------- Boote ausbauen ----------
+// Auf jedem Boot liegt an Deck eine Ausbau-Fläche 🔨. Wer im Boot sitzt, drückt die Festungs-Taste (F, 🏰, Controller Y),
+// dann wird das Boot mit Sachen aus dem Burglager ausgebaut. Drei Stufen, jede macht das Boot krasser.
+export const BOAT_UP = [
+  { icon: '🪁', name: 'Großes Segel und Wimpel', speed: 1.25, cost: { wood: 3, gold: 1 }, text: 'Das Boot ist jetzt viel schneller!' },
+  { icon: '🛡️', name: 'Starker Rumpf mit Schilden', cost: { wood: 4, stone: 3, gold: 2 }, text: 'Der Rumpf ist so stark, dass das Boot durch höhere Wellen kommt als vorher!' },
+  { icon: '🐉', name: 'Drachenkopf und Sternenkanone', speed: 1.15, cost: { wood: 3, gold: 4, star: 2 }, text: 'Vorne faucht ein Drachenkopf, das Boot ist noch schneller, und mit der Wechsel-Taste schießt die Sternenkanone Feuerwerk!' },
+];
+const BOAT_SIZE = { raft: 1, rowboat: 1.5, kahn: 1.5, ship: 2, segler: 2, dreimaster: 3 };
+export const boatUpCost = (b) => {
+  const up = BOAT_UP[b.lvl];
+  if (!up) return null;
+  return Object.fromEntries(Object.entries(up.cost).map(([m, n]) => [m, Math.round(n * BOAT_SIZE[b.type])]));
+};
+function upgradeBoat(b, p) {
+  const T = BOAT_TYPES[b.type], up = BOAT_UP[b.lvl];
+  if (!up) { api.msg(p.index, `${T.icon} Das ${T.name} ist schon ganz ausgebaut! Krasser geht es nicht.`, 3000); return; }
+  const cost = boatUpCost(b);
+  if (!api.pay(cost)) { api.msg(p.index, `🔨 Ausbau ${up.icon} ${up.name}: Im Lager fehlt noch ${api.costText(api.missing(cost))}. Sammelt mehr und bringt es ins Burglager!`, 4500); return; }
+  b.lvl++;
+  api.sfx('levelUp');
+  api.float(`${up.icon} Ausgebaut!`, '#ffd54f', { x: b.x, z: b.z });
+  const next = BOAT_UP[b.lvl];
+  api.msg(p.index, `${up.icon} ${up.name}: ${up.text}${next ? ` Nächster Ausbau: ${next.icon} ${next.name} (${api.costText(boatUpCost(b))}).` : ' Jetzt ist das Boot ganz ausgebaut!'}`, 6000);
+}
+// Was man an Deck sieht: leuchtende Ausbau-Fläche mit Hammer
+function makeDeckPad(type) {
+  const g = new THREE.Group();
+  const T = BOAT_TYPES[type];
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ffd54f';
+  ctx.beginPath(); ctx.arc(64, 64, 60, 0, 7); ctx.fill();
+  ctx.fillStyle = '#5d4037';
+  ctx.beginPath(); ctx.arc(64, 64, 50, 0, 7); ctx.fill();
+  ctx.font = '64px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('🔨', 64, 68);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const size = T.sit ? 0.7 : 1.1;
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+  glow.rotation.x = -Math.PI / 2;
+  g.add(glow);
+  // wo an Deck: Flöße und Ruderboote vorne, Schiffe mittschiffs vor dem Mast
+  const at = { raft: [0, 0.32, 0.9], rowboat: [0, 0.42, 0.95], kahn: [0, 0.42, 0.95], ship: [0, 1.04, 1.6], segler: [0, 1.04, 1.6], dreimaster: [0, 1.04, 1.5] }[type];
+  g.position.set(...at);
+  g.userData.glow = glow;
+  return g;
+}
+// Ausbau-Teile ans Boot hängen (auf jedem Gerät gleich)
+function showUpgrades(b) {
+  b.shownLvl = b.lvl;
+  if (b.up) b.m.remove(b.up);
+  b.up = new THREE.Group();
+  b.m.add(b.up);
+  b.deck.visible = b.lvl < BOAT_UP.length;
+  const T = BOAT_TYPES[b.type];
+  const big = !T.sit, L = big ? 2.6 : 1.3, W = big ? 1.35 : 0.62, top = big ? 1.35 : 0.5;
+  const colors = [0xe53935, 0xffd54f, 0x1e88e5, 0x43a047, 0xffffff];
+  if (b.lvl >= 1) {
+    // bunte Wimpel an einer Leine von vorne nach hinten
+    const h = big ? 6.5 : 2.2;
+    const mastH = big ? 0 : 0;
+    if (!big) b.up.add(mesh(new THREE.CylinderGeometry(0.04, 0.05, h, 6), darkWood, 0, top + h / 2 - 0.3, 0.2));
+    for (let k = 0; k < 8; k++) {
+      const t = k / 7, z = -L + t * 2 * L, y = top + mastH + (h - 0.6) * (1 - Math.abs(t - 0.55) * 1.6);
+      const f = mesh(new THREE.ConeGeometry(0.12, 0.35, 3), std(colors[k % colors.length]), 0, Math.max(top + 0.4, y), z);
+      f.rotation.x = Math.PI;
+      b.up.add(f);
+    }
+    if (!big) {
+      // kleines Segel für Floß und Ruderboot
+      const sail = mesh(new THREE.PlaneGeometry(1.1, 1.3), std(0xfff3e0, { side: THREE.DoubleSide }), 0, top + 1.2, 0.15);
+      b.up.add(sail);
+    }
+  }
+  if (b.lvl >= 2) {
+    // Schilde an der Reling
+    for (const sd of [-1, 1]) for (let k = 0; k < (big ? 4 : 2); k++) {
+      const sh = mesh(new THREE.CylinderGeometry(big ? 0.3 : 0.2, big ? 0.3 : 0.2, 0.06, 12), std(colors[k % 3]), sd * (W + 0.04), top - 0.05, -L * 0.6 + (k * 1.2 * L) / (big ? 3 : 1));
+      sh.rotation.z = Math.PI / 2;
+      b.up.add(sh);
+    }
+  }
+  if (b.lvl >= 3) {
+    // Drachenkopf vorne und eine kleine Sternenkanone
+    const green = std(0x2e7d32), gold = std(0xffd54f, { emissive: 0x664400 });
+    const neck = mesh(new THREE.CylinderGeometry(0.12, 0.2, big ? 1.4 : 0.8, 8), green, 0, top + (big ? 0.6 : 0.3), L + 0.2);
+    neck.rotation.x = 0.5;
+    const head = mesh(new THREE.BoxGeometry(big ? 0.45 : 0.3, big ? 0.4 : 0.26, big ? 0.8 : 0.5), green, 0, top + (big ? 1.3 : 0.7), L + (big ? 0.6 : 0.4));
+    b.up.add(neck, head);
+    for (const sd of [-1, 1]) b.up.add(mesh(new THREE.ConeGeometry(0.06, 0.3, 5), gold, sd * 0.12, top + (big ? 1.6 : 0.9), L + (big ? 0.4 : 0.3)));
+    for (const sd of [-1, 1]) b.up.add(mesh(new THREE.SphereGeometry(0.05, 6, 5), std(0xffeb3b, { emissive: 0xffaa00 }), sd * 0.14, top + (big ? 1.38 : 0.75), L + (big ? 0.95 : 0.62)));
+    const can = mesh(new THREE.CylinderGeometry(0.1, 0.14, big ? 1 : 0.6, 10), gold, 0, top + 0.2, L - (big ? 0.6 : 0.3));
+    can.rotation.x = Math.PI / 2 - 0.4;
+    b.up.add(can);
+  }
+}
+export const boatLevels = () => boats.map((b) => b.lvl);
+export function applyBoatLevels(list) {
+  if (!Array.isArray(list)) return;
+  boats.forEach((b, k) => (b.lvl = Math.max(0, Math.min(BOAT_UP.length, list[k] | 0))));
 }
 
 export const boatDebug = { boats, chests, isWater, isSea, boatBlock, coastDist };

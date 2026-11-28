@@ -162,6 +162,28 @@ function makePickaxe() {
   return g;
 }
 
+// Seilwinde: kleiner Werfer mit Kurbel, Seilrolle und einem Enterhaken vorne
+function makeHook() {
+  const g = new THREE.Group();
+  const wood = std(0x6d4c30), iron = metal(0x9aa3ab);
+  const stock = mesh(new THREE.BoxGeometry(0.09, 0.1, 0.62), wood, 0, 0, 0.35);
+  const drum = mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.14, 12), std(0xd7c49a), 0, 0.1, 0.22);
+  drum.rotation.z = Math.PI / 2;
+  const crank = mesh(new THREE.BoxGeometry(0.03, 0.14, 0.03), iron, 0.1, 0.16, 0.22);
+  const tube = mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.3, 8), iron, 0, 0.02, 0.72);
+  tube.rotation.x = Math.PI / 2;
+  g.add(stock, drum, crank, tube);
+  // Haken mit drei Krallen
+  for (let k = 0; k < 3; k++) {
+    const a = (k / 3) * Math.PI * 2;
+    const claw = mesh(new THREE.ConeGeometry(0.025, 0.14, 5), iron, Math.cos(a) * 0.05, 0.02 + Math.sin(a) * 0.05, 0.9);
+    claw.rotation.x = Math.PI / 2 + 0.5;
+    claw.rotation.y = a;
+    g.add(claw);
+  }
+  return g;
+}
+
 // Spitzer Zauberhut mit Sternen und weißer Bart für den bösen Zauberer
 export function addWizardLook(h) {
   const purple = std(0x4a148c), gold = glow(0xffd54f, 1);
@@ -300,6 +322,7 @@ export function makeHuman(o) {
     if (w === 'axe') add(w, makeAxe());
     if (w === 'pickaxe') add(w, makePickaxe());
     if (w === 'scythe') add(w, makeScythe());
+    if (w === 'hook') add(w, makeHook());
   }
   setWeapon(h, o.weapons[0]);
   if (o.shield) {
@@ -530,6 +553,7 @@ export function makeWeaponModel(name) {
   if (name === 'axe') return makeAxe();
   if (name === 'pickaxe') return makePickaxe();
   if (name === 'scythe') return makeScythe();
+  if (name === 'hook') return makeHook();
   if (name === 'starstaff') return makeStarStaff();
   if (name === 'bubbler') return makeBubbler();
   if (name === 'gun') return makeGun();

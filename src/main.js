@@ -1,12 +1,12 @@
 import * as THREE from '../lib/three.module.js';
 import { std, metal, mesh, move, solidAt, angleDiff, blocked as blockedSpot, circles, boxes } from './util.js';
-import { moveClimb, settle, groundTop, rockHooks, solidAbove, underDeck, setTowerClimb, makeTowerModel, TOWER_REL, WALK_H } from './castlewalk.js';
+import { moveClimb, settle, groundTop, rockHooks, solidAbove, underDeck, setTowerClimb, makeTowerModel, TOWER_REL, WALK_H, topAt } from './castlewalk.js';
 import { setGrassFocus, setGrassHoles, setGrassRects } from './grass.js';
 import { MASSIFS, buildMountain, cellAt, cellInside, underRock, crackCell, setCellSolid, dugKey, applyDugKey, resetMassif, neighbours, rockTop } from './rocks.js';
 import { buildWorld, updateWorld, HOME, GUARD_SPAWNS, ARCHER_SPAWNS, randomFreeSpot, STALL, CAGE_SPOTS, WIZARD_POS, TREES, setTreeVisible, MOUNTAINS, HOUSES, houseAt } from './world.js';
 import { buildFarm, makeTroughFill, showTrough, growField, showPlant, ripeNear, inField, fieldKey, applyFieldKey, resetField, makeBakeryModel, BREAD_SPOT,
   TROUGH, TROUGH_PAD, TROUGH_MAX } from './farm.js';
-import { BAKERY, pathDist, nearVillage, nearFarm, WORLD_LEVELS, LEVEL_NEED, SECTORS, sectorLevel, SEE, ISLANDS, WERFT, HARBOR, COAST, coastPoint, farH, farSlope, STEEP, FAR } from './map.js';
+import { BAKERY, pathDist, nearVillage, nearFarm, WORLD_LEVELS, LEVEL_NEED, SECTORS, sectorLevel, SEE, ISLANDS, WERFT, HARBOR, COAST, coastPoint, farH, farSlope, STEEP, FAR, farDist, coastDist } from './map.js';
 import { buildFarIslands, initKnightShips, poseFarIslands, updateFarIslands, farFound, farKey, applyFarKey, resetFarIslands, farMapMarks, FAR_SECTORS, farDebug } from './islands.js';
 import { FORT_HALF, FORT_LEVELS, FORT_MAX, FORT_COLORS, FORT_STORE, rot, fortBoxes, inFort, makeFortModel, makeFortBundle } from './fort.js';
 import { WORLD, bounds } from './util.js';
@@ -20,7 +20,7 @@ import { buildVillages, setupVillages, updateVillages, poseVillages, talkTo, dia
 import { initDragons, dragonMount, dragonFly, updateDragons, poseDragons, poseRider, riderCamera, dragonMapMarks, dragonSnapshot, applyDragonSnapshot,
   resetDragons, dragonDebug, dragonGroundFire, basketSpot, mouthOf, dragonList, setDragonBasket } from './dragon.js';
 import { buildLake, initBoats, boatBuilt, boatBoard, boatSail, updateBoats, poseBoats, poseSailor, sailorCamera, boatNear, boatMapMarks,
-  islandKey, applyIslandKey, islandsLooted, boatSnapshot, applyBoatSnapshot, resetBoats, boatDebug, boatDock, BOAT_TYPES } from './boats.js';
+  islandKey, applyIslandKey, islandsLooted, boatSnapshot, applyBoatSnapshot, resetBoats, boatDebug, boatDock, BOAT_TYPES, boatLevels, applyBoatLevels } from './boats.js';
 
 const $ = (id) => document.getElementById(id);
 // iPads geben sich in Safari als Mac aus, haben aber einen Touchscreen
@@ -138,12 +138,16 @@ initBoats(scene, {
   blocked: (x, z, r) => blockedSpot(x, z, r),
   sailHelp: (p, type) => {
     const horn = type === 'ship';
-    if (padUsed(p.index)) return `Controller: Stick hoch: vorwärts, links/rechts: lenken, A am Ufer: aussteigen${horn ? ', X: Tröte' : ''}.`;
-    if (isTouch && mode !== 'local') return `Joystick: fahren und lenken. Zauber-Knopf am Ufer: aussteigen${horn ? ', 🔄: Tröte' : ''}.`;
-    const k = p.keymap === KEYMAPS.p2 ? ['Pfeiltasten', 'Enter', 'Shift rechts'] : p.keymap === KEYMAPS.p1 ? ['W A S D', 'Leertaste', 'Q'] : ['W A S D oder Pfeile', 'Leertaste/Enter', 'Q'];
-    return `${k[0]}: fahren und lenken, ${k[1]} am Ufer: aussteigen${horn ? `, ${k[2]}: Tröte` : ''}.`;
+    if (padUsed(p.index)) return `Controller: Stick hoch: vorwärts, links/rechts: lenken, A am Ufer: aussteigen${horn ? ', X: Tröte' : ''}, Y: Boot ausbauen 🔨.`;
+    if (isTouch && mode !== 'local') return `Joystick: fahren und lenken. Zauber-Knopf am Ufer: aussteigen${horn ? ', 🔄: Tröte' : ''}, 🏰: Boot ausbauen 🔨.`;
+    const k = p.keymap === KEYMAPS.p2 ? ['Pfeiltasten', 'Enter', 'Shift rechts', '-'] : p.keymap === KEYMAPS.p1 ? ['W A S D', 'Leertaste', 'Q', 'F'] : ['W A S D oder Pfeile', 'Leertaste/Enter', 'Q', 'F'];
+    return `${k[0]}: fahren und lenken, ${k[1]} am Ufer: aussteigen${horn ? `, ${k[2]}: Tröte` : ''}, ${k[3]}: Boot ausbauen 🔨.`;
   },
   later: (t, fn) => later(t, fn),
+  // Boote ausbauen: bezahlt wird wie in der Werkstatt aus Burglager und Festungslagern
+  pay: (cost) => { if (!affords(shopPools(), cost)) return false; spend(shopPools(), cost); return true; },
+  missing: (cost) => lacking(shopPools(), cost),
+  costText: (o) => matText(o),
   loot: (isl, p, at, left, area) => {
     isl.loot.forEach((type, k) => {
       const a = (k / isl.loot.length) * Math.PI * 2;
@@ -284,15 +288,16 @@ const LOOKS = [
   { pants: 0x4a3a2a, hair: 0xd9b36a, band: 0xef6c00 },
 ];
 const KEYMAPS = {
-  p1: { fwd: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], attack: ['Space'], swap: ['KeyQ', 'KeyE'], fort: ['KeyF'], map: ['KeyM'], bag: ['KeyR'] },
+  p1: { fwd: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], attack: ['Space'], swap: ['KeyQ'], tool: ['KeyE'], fort: ['KeyF'], map: ['KeyM'], bag: ['KeyR'],
+        pick: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'] },
   p2: { fwd: ['ArrowUp'], back: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'],
-        attack: ['Enter', 'NumpadEnter', 'Numpad0'], swap: ['ShiftRight', 'ControlRight', 'Numpad1'], fort: ['Numpad2', 'Slash', 'Minus'], map: ['Numpad3', 'Period'], bag: ['Numpad4', 'Comma'] },
+        attack: ['Enter', 'NumpadEnter', 'Numpad0'], swap: ['ShiftRight', 'Numpad1'], tool: ['ControlRight', 'Numpad8'], fort: ['Numpad2', 'Slash', 'Minus'], map: ['Numpad3', 'Period'], bag: ['Numpad4', 'Comma'], pick: [] },
 };
 KEYMAPS.all = Object.fromEntries(Object.keys(KEYMAPS.p1).map((k) => [k, [...KEYMAPS.p1[k], ...KEYMAPS.p2[k]]]));
 const KEY_HINTS = {
-  p1: 'W A S D laufen · Leertaste angreifen · Q Waffe wechseln · F Festung · M Karte · R Rucksack · T Tipps · N alte Nachrichten · H Anzeige',
-  p2: 'Pfeiltasten laufen · Enter angreifen · Shift rechts Waffe wechseln · - Festung · . Karte · , Rucksack',
-  all: 'W A S D / Pfeile laufen · Leertaste / Enter angreifen · Q / Shift Waffe wechseln · F Festung · M Karte · R Rucksack · T Tipps · N alte Nachrichten · H Anzeige',
+  p1: 'W A S D laufen · Leertaste angreifen · Q Waffe wechseln · E oder 1 bis 6 Werkzeug · F Festung · M Karte · R Rucksack · T Tipps · N alte Nachrichten · H Anzeige',
+  p2: 'Pfeiltasten laufen · Enter angreifen · Shift rechts Waffe wechseln · Strg rechts Werkzeug · - Festung · . Karte · , Rucksack',
+  all: 'W A S D / Pfeile laufen · Leertaste / Enter angreifen · Q / Shift Waffe wechseln · E oder 1 bis 6 Werkzeug · F Festung · M Karte · R Rucksack · T Tipps · N alte Nachrichten · H Anzeige',
 };
 
 // source: 'local' (Tastatur/Touch an diesem Gerät) oder 'remote' (über das Netzwerk)
@@ -301,7 +306,7 @@ function createPlayer(index, keymap, source) {
     index, name: 'Spieler ' + (index + 1), startX: index ? 2.5 : -2.5, startWeapon: index ? 'bow' : 'fork',
     keymap: KEYMAPS[keymap], source, input: { fwd: 0, turn: 0, attack: false }, swapReq: false,
   };
-  p.h = makeHuman({ shirt: RANK_COLORS[0], ...LOOKS[index], strawHat: true, armor: true, weapons: ['fork', 'bow', 'firesword', 'gun', 'wand', 'orbwand', 'starstaff', 'bubbler', 'axe', 'pickaxe', 'scythe'] });
+  p.h = makeHuman({ shirt: RANK_COLORS[0], ...LOOKS[index], strawHat: true, armor: true, weapons: ['fork', 'bow', 'firesword', 'gun', 'wand', 'orbwand', 'starstaff', 'bubbler', 'axe', 'pickaxe', 'scythe', 'hook'] });
   p.root = p.h.root;
   // Klettergurt: oranger Gurt um den Bauch und ein Seil auf dem Rücken (sieht man, sobald ihr ihn habt)
   p.h.harness = new THREE.Group();
@@ -320,6 +325,10 @@ function createPlayer(index, keymap, source) {
   p.hud.querySelector('.keys').textContent = (KEY_HINTS[keymap] || '').replace('angreifen', kid ? 'zaubern' : 'angreifen').replace('Waffe wechseln', kid ? 'Zauber wechseln' : 'Waffe wechseln');
   p.hudCache = '';
   p.walk = 0;
+  p.tool = 'auto';   // ausgewähltes Werkzeug (auto = Zauberstab, Axt und Spitzhacke kommen von selbst)
+  p.toolReq = null;
+  p.zip = null;
+  p.rope = makeRope();
   resetPlayer(p);
   return p;
 }
@@ -348,6 +357,7 @@ function resetPlayer(p) {
 }
 
 function respawn(p) {
+  p.zip = null;
   p.riding = null;
   p.boat = null;
   p.root.position.set(HOME.x + p.startX, 0, HOME.z - 16);
@@ -380,7 +390,8 @@ function updateHud(p) {
     : `Noch ${KILLS_PER_LEVEL - (p.kills % KILLS_PER_LEVEL)} ${kid ? 'Schelme verzaubern' : 'Gegner'} bis ${rankName(p.level + 1)}`;
   const xpLine = (kid ? `🍎 ${p.apples} Äpfel · 🐾 ${freed}/${CAGE_SPOTS.length} Tiere befreit · 💎 ${treasures}/${CAVES.length} Schätze · ${xp}` : xp)
     + ` · 🏅 ${solvedCount()}/${PUZZLES.length} Dorfrätsel`;
-  const toolText = [built.axe ? '🪓' : '', built.pickaxe ? '⛏️' : '', built.scythe ? '🌾' : ''].join('');
+  drawToolbar(p);
+  const toolText = '';
   const food = Math.max(0, Math.round(p.food ?? 100));
   const packLine = kid ? `🎒 Rucksack (${packCount(p)}/${PACK_SIZE}): ${matText(p.pack) || 'leer'}${toolText ? ' · Werkzeug: ' + toolText : ''}` : '';
   const key = [hp, food, p.level, lives, weapon, xpLine, packLine].join('|');
@@ -900,8 +911,11 @@ function attack(p) {
   if (kid && boatBoard(p)) { p.cooldown = 0.4; return; }   // am Ufer neben einem Boot: einsteigen
   if (dragonMount(p)) { p.cooldown = 0.4; return; }   // oben auf dem Turm: auf den Drachen steigen
   if (talkTo(p)) { p.cooldown = 0.3; return; }   // in der Nähe eines Bürgers: reden statt zaubern
+  if (kid && p.tool === 'hook' && built.hook) { fireHook(p); return; }
   if (kid && useTool(p)) return;
-  const W = WEAPONS[p.weapon];
+  let W = WEAPONS[p.weapon];
+  // Oben auf Mauer, Turm oder Fels: der Zauberstab schießt Zauberkugeln nach unten statt nur in die Nähe
+  if (W.melee && p.root.position.y > 1.5) W = { ...WEAPONS.bow, dmg: W.dmg, cd: 0.45 };
   if (kid && wizard && !wizard.gone && p.root.position.distanceTo(wizard.root.position) < 14 && (p.wizHintT || 0) < performance.now()) {
     p.wizHintT = performance.now() + 15000;
     fxPlayerMsg(p.index, `Den Zauberer kann man nicht verzaubern! Befreie alle Tiere aus den Käfigen (noch ${CAGE_SPOTS.length - freed}), dann wird er zum Frosch.`, 4500);
@@ -942,6 +956,8 @@ addEventListener('keydown', (e) => {
   if (e.code.startsWith('Arrow') || ['Space', 'Enter', 'ShiftRight', 'ControlRight'].includes(e.code)) e.preventDefault();
   if (!e.repeat) for (const p of players) if (p.source === 'local' && p.keymap.swap.includes(e.code)) p.swapReq = true;
   if (!e.repeat) for (const p of players) if (p.source === 'local' && p.keymap.fort?.includes(e.code)) p.fortReq = true;
+  if (!e.repeat) for (const p of players) if (p.source === 'local' && p.keymap.tool?.includes(e.code)) p.toolReq = '+';
+  if (!e.repeat) for (const p of players) if (p.source === 'local' && p.keymap.pick?.includes(e.code)) p.toolReq = toolList()[p.keymap.pick.indexOf(e.code)] || null;
   if (!e.repeat) for (const p of players) if (p.source === 'local' && p.keymap.map?.includes(e.code)) toggleWorldMap(p);
   if (!e.repeat) for (const p of players) if (p.source === 'local' && p.keymap.bag?.includes(e.code)) toggleBag(p);
   if (e.repeat) return;
@@ -1033,6 +1049,8 @@ function updatePlayerLogic(p, dt) {
   } else if (boatSail(p, dt)) {
     p.cooldown -= dt;
     p.fortReq = false;
+  } else if (zipStep(p, dt)) {
+    p.cooldown -= dt;   // an der Seilwinde: man fliegt hinüber
   } else if (dialogStep(p)) {
     p.hp = Math.min(100, p.hp + dt);   // im Gespräch bleibt man stehen
   } else {
@@ -1042,7 +1060,7 @@ function updatePlayerLogic(p, dt) {
     p.climbing = false;
     if (Math.abs(speed) > 0.1) {
       // auch Treppen, Wehrgang, Turm, Hügel. Mit Klettergurt auch Berge und Felsen hoch
-      const res = moveClimb(root, Math.sin(p.heading) * speed * dt, Math.cos(p.heading) * speed * dt, !!built.harness);
+      const res = moveClimb(root, Math.sin(p.heading) * speed * dt, Math.cos(p.heading) * speed * dt, climbMode(p));
       p.climbing = res === 2;
       p.moving = res === 2 ? 2 : speed > 0 ? 1 : -1;
       if (!res && speed > 0) steepHint(p, dt);
@@ -1050,6 +1068,7 @@ function updatePlayerLogic(p, dt) {
     } else p.pushT = 0;
     settle(root, dt);   // über einer Kante: am Seil herunterlassen
     if (p.swapReq && !(kid && dragonGroundFire(p))) swapWeapon(p);
+    if (p.toolReq) pickTool(p, p.toolReq);
     if (p.fortReq) { p.fortReq = false; if (kid) fortAction(p); }
     p.cooldown -= dt;
     if (p.holdAtk && !inp.attack) p.holdAtk = false;
@@ -1067,6 +1086,7 @@ function updatePlayerLogic(p, dt) {
     }
   }
   p.swapReq = false;
+  p.toolReq = null;
   if (p.toolT > 0 && (p.toolT -= dt) <= 0) p.toolShow = '';
   p.attackT = Math.max(0, p.attackT - dt);
   // Der Körper dreht sich beim Angriff zum Ziel, die Kamera bleibt ruhig hinter dem Spieler
@@ -1092,8 +1112,9 @@ function posePlayer(p, dt) {
   const wpn = p.h.weapon;
   let armR, armL;
   wpn.position.z = 0;
-  const shown = p.toolShow || p.weapon;
-  if (p.h.currentWeapon !== (p.toolShow || wModel(p.weapon))) setWeapon(p.h, p.toolShow || wModel(p.weapon));
+  const held = HELD[p.tool] && built[p.tool] ? p.tool : '';   // bewusst gewähltes Werkzeug hat man in der Hand
+  const shown = p.toolShow || held || p.weapon;
+  if (p.h.currentWeapon !== (p.toolShow || held || wModel(p.weapon))) setWeapon(p.h, p.toolShow || held || wModel(p.weapon));
   if (shown === 'fork') {
     armR = -0.35 - s * 1.1;
     wpn.rotation.x = -armR - 0.25;
@@ -1113,6 +1134,8 @@ function posePlayer(p, dt) {
   }
   if (p.moving === 2) { armR = -2.7 + Math.sin(p.walk) * 0.35; armL = -2.7 - Math.sin(p.walk) * 0.35; }   // klettern
   if (p.h.harness) p.h.harness.visible = !!built.harness && p.riding == null;
+  if (p.zip) { armR = -2.9; armL = -2.9; }   // an der Seilwinde: beide Arme hoch
+  poseRope(p);
   animateHuman(p.h, p.walk, p.riding == null && !!p.moving, armR, armL);
   poseRider(p);
   poseSailor(p);
@@ -1837,6 +1860,8 @@ const BUILDS = [
     done: 'Die Berge sind aus Felsblöcken! Haut unten Block für Block Höhlen und Gänge hinein. In vier Bergen wartet tief drinnen ein Schatz!' },
   { id: 'harness', tool: true, name: 'Klettergurt', icon: '🧗', px: -25, pz: 75, cost: { wood: 3, gold: 3 },
     done: 'Mit dem Klettergurt kommt ihr auf jeden Berg! Lauft einfach gegen einen steilen Berg oder die Felsberge, dann klettert ihr hoch. Über die Kante lasst ihr euch am Seil wieder herunter. Hügel kann man auch ohne hochlaufen.' },
+  { id: 'hook', tool: true, needBuilt: 'harness', name: 'Seilwinde', icon: '🪝', px: -19, pz: 75, cost: { wood: 3, stone: 2, gold: 4 },
+    done: 'Die Seilwinde ist fertig! Wähl sie links in der Werkzeugleiste aus (oder Taste E). Dann zur Zauber-Taste: Der Haken fliegt zum nächsten Felsen, Berg, zur Burgmauer oder auf den Bergfried, und du ziehst dich hinüber. Oben kannst du auf die Schelme zaubern!' },
   { id: 'scythe', tool: true, name: 'Sense', icon: '🌾', px: -25, pz: 69, cost: { wood: 1, stone: 2 },
     done: 'Jetzt könnt ihr das reife Getreide hinter dem Stall mähen: ins Feld stellen und zaubern. Bringt das Getreide 🌾 in den Futtertrog im Stall!' },
   { id: 'basket', gear: true, needDragon: true, name: 'Drachenkorb', icon: '🧺', px: -13, pz: 69, cost: { wood: 6, grain: 2 },
@@ -2045,7 +2070,7 @@ function placeBuild(id) {
 function tryBuild(s, p) {
   const before = s.b.needBuilt && BUILDS.find((x) => x.id === s.b.needBuilt);
   if (before && !built[before.id]) {
-    if (s.hintCd <= 0) { s.hintCd = 5; fxPlayerMsg(p.index, `${s.b.icon} Für das ${s.b.name} baut zuerst das ${before.name} ${before.icon}. Dann wird es immer krasser!`, 3500); }
+    if (s.hintCd <= 0) { s.hintCd = 5; fxPlayerMsg(p.index, s.b.boat ? `${s.b.icon} Für das ${s.b.name} baut zuerst das ${before.name} ${before.icon}. Dann wird es immer krasser!` : `${s.b.icon} ${s.b.name}: Dafür braucht ihr zuerst ${before.icon} ${before.name}.`, 3500); }
     return;
   }
   if (s.b.needDragon && !dragonReady()) {
@@ -2542,11 +2567,160 @@ function poseCaves(dt) {
   }
 }
 
-// Zaubern-Knopf in der Nähe von Baum oder Felsen: Werkzeug benutzen statt zaubern
+// ================= Werkzeugauswahl =================
+// 🪄 Auto: zaubern, Axt und Spitzhacke kommen von selbst, wenn man vor Baum oder Fels steht.
+// Sonst nimmt man ein Werkzeug bewusst in die Hand: Axt, Spitzhacke, Sense, Klettergurt oder Seilwinde.
+const TOOL_INFO = {
+  auto: { icon: '🪄', name: 'Zaubern (Werkzeug von selbst)' },
+  axe: { icon: '🪓', name: 'Axt' },
+  pickaxe: { icon: '⛏️', name: 'Spitzhacke' },
+  scythe: { icon: '🌾', name: 'Sense' },
+  harness: { icon: '🧗', name: 'Klettergurt' },
+  hook: { icon: '🪝', name: 'Seilwinde' },
+};
+const HELD = { axe: true, pickaxe: true, scythe: true, hook: true };   // diese hat man in der Hand
+const toolList = () => Object.keys(TOOL_INFO).filter((t) => t === 'auto' || built[t]);
+// Klettern: 0 = nicht, 1 = automatisch (nicht von Mauern und Treppen herunter), 2 = Klettergurt oder Seilwinde gewählt
+const climbMode = (p) => (!built.harness ? 0 : p.tool === 'harness' || p.tool === 'hook' ? 2 : built[p.tool] ? 0 : 1);
+
+function pickTool(p, want) {
+  const list = toolList();
+  let cur = list.includes(p.tool) ? p.tool : 'auto';
+  if (want === '+' || want === '-') cur = list[(list.indexOf(cur) + (want === '+' ? 1 : list.length - 1)) % list.length];
+  else if (list.includes(want)) cur = want;
+  else return;
+  if (cur === p.tool) return;
+  p.tool = cur;
+  const tips = {
+    auto: 'Zauberstab! Axt und Spitzhacke nimmst du automatisch, wenn du vor einem Baum oder Felsen stehst.',
+    axe: 'Axt in der Hand: vor einen Baum stellen und zuschlagen.',
+    pickaxe: 'Spitzhacke in der Hand: vor einen Felsberg stellen und Blöcke heraushauen.',
+    scythe: 'Sense in der Hand: ins reife Getreide stellen und mähen.',
+    harness: 'Klettergurt! Lauf gegen Felsen und Berge, dann kletterst du hoch. Über jede Kante, auch von Mauer und Turm, lässt du dich am Seil herunter.',
+    hook: 'Seilwinde! Zauber-Taste drücken: Der Haken fliegt nach vorne zum nächsten Felsen, Berg oder zur Burgmauer, und du ziehst dich hinüber.',
+  };
+  fxPlayerMsg(p.index, `${TOOL_INFO[cur].icon} ${tips[cur]}`, 3500);
+}
+
+// Werkzeugleiste am linken Rand (anklickbar, auch auf dem Smartboard)
+function drawToolbar(p) {
+  const bar = $('tools' + p.index);
+  if (!bar) return;
+  const list = kid && p.riding == null && p.boat == null ? toolList() : [];
+  const key = list.join(',') + '|' + p.tool + '|' + (isTouch ? 1 : 0) + '|' + visible(p.index);
+  if (bar.dataset.key === key) return;
+  bar.dataset.key = key;
+  bar.innerHTML = '';
+  bar.style.display = list.length > 1 && visible(p.index) ? 'flex' : 'none';
+  list.forEach((t, n) => {
+    const b = document.createElement('button');
+    b.className = 'toolbtn' + (t === (list.includes(p.tool) ? p.tool : 'auto') ? ' on' : '');
+    b.title = TOOL_INFO[t].name;
+    b.innerHTML = `${TOOL_INFO[t].icon}${p.keymap.pick?.[n] && !isTouch ? `<small>${n + 1}</small>` : ''}`;
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      initAudio();
+      p.toolReq = t;
+    });
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+    bar.appendChild(b);
+  });
+}
+
+// ================= Seilwinde =================
+// Der Haken fliegt in Blickrichtung bis zum ersten Felsen, Berg, Mauer oder Turm, der höher ist als der Boden davor.
+// Dann zieht einen das Seil hinüber und man steht oben drauf (auch auf der feindlichen Burg).
+const HOOK_RANGE = 50;
+function hookTarget(p) {
+  const pos = p.root.position, fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+  const y0 = pos.y;
+  let own = Math.abs(topAt(pos.x, pos.z).h - y0) < 0.4 && y0 > 0.5;   // erst über den eigenen Fels/die eigene Mauer hinaus
+  let low = y0;
+  for (let d = 1.2; d <= HOOK_RANGE; d += 0.6) {
+    const x = pos.x + fx * d, z = pos.z + fz * d;
+    if (farDist(x, z) > 2 && coastDist(x, z) > -2) { low = Math.min(low, 0); continue; }   // übers Wasser darf das Seil
+    const t = topAt(x, z);
+    if (own) { if (Math.abs(t.h - y0) < 1.3) continue; own = false; }
+    low = Math.min(low, t.h);
+    if (t.h >= low + 2.5 && t.h >= y0 - 10 && t.h > 2) {
+      // ein Stück weiter auf die Fläche, wenn dort noch gleich hoch
+      let ex = x, ez = z;
+      for (let k = 1; k <= 3; k++) {
+        const x2 = x + fx * 0.4 * k, z2 = z + fz * 0.4 * k;
+        if (Math.abs(topAt(x2, z2).h - t.h) < 0.3) { ex = x2; ez = z2; } else break;
+      }
+      return { x: ex, y: topAt(ex, ez).h, z: ez, d };
+    }
+  }
+  return null;
+}
+function fireHook(p) {
+  p.cooldown = 0.6;
+  p.attackDur = p.attackT = 0.3;
+  p.justAttacked = true;
+  const tg = hookTarget(p);
+  if (!tg) {
+    fxSfx('plop');
+    if ((p.hookHintT || 0) < performance.now()) {
+      p.hookHintT = performance.now() + 6000;
+      fxPlayerMsg(p.index, `🪝 Hier findet der Haken nichts zum Festhalten. Dreh dich zu einem Felsen, Berg, einer Burgmauer oder einem Turm (höchstens ${HOOK_RANGE} Schritte weit).`, 4000);
+    }
+    return;
+  }
+  const pos = p.root.position;
+  const dist = Math.hypot(tg.x - pos.x, tg.y - pos.y, tg.z - pos.z);
+  p.zip = { sx: pos.x, sy: pos.y, sz: pos.z, ex: tg.x, ey: tg.y, ez: tg.z, t: 0, fly: dist / 70, dur: 0.25 + dist / 20 };
+  p.root.userData.cling = false;
+  fxSfx('magic');
+}
+// Am Seil hinüber (gibt true zurück, solange man unterwegs ist)
+function zipStep(p, dt) {
+  const z = p.zip;
+  if (!z) return false;
+  z.t += dt;
+  const pos = p.root.position;
+  if (z.t >= z.fly) {
+    const k = Math.min(1, (z.t - z.fly) / z.dur), e = k * k * (3 - 2 * k);
+    pos.set(z.sx + (z.ex - z.sx) * e, z.sy + (z.ey - z.sy) * e + Math.sin(k * Math.PI) * 1.2, z.sz + (z.ez - z.sz) * e);
+    p.moving = 0;
+    if (k >= 1) { pos.set(z.ex, z.ey, z.ez); p.zip = null; fxSfx('plop'); }
+  }
+  p.heading = Math.atan2(z.ex - z.sx, z.ez - z.sz);
+  return true;
+}
+// Das Seil sieht man auf jedem Gerät (der Mitspieler bekommt den Ankerpunkt mitgeschickt)
+function makeRope() {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1, 5).translate(0, 0.5, 0).rotateX(Math.PI / 2), std(0xd7c49a));
+  m.visible = false;
+  scene.add(m);
+  return m;
+}
+const ropeFrom = new THREE.Vector3(), ropeTo = new THREE.Vector3();
+function poseRope(p) {
+  const z = p.zip;
+  if (!z || !p.rope) { if (p.rope) p.rope.visible = false; return; }
+  ropeFrom.copy(p.root.position).setY(p.root.position.y + 1.5);
+  ropeTo.set(z.ex, z.ey + 0.3, z.ez);
+  if (z.t !== undefined && z.t < z.fly) ropeTo.lerpVectors(ropeFrom, ropeTo, z.t / z.fly);   // der Haken fliegt noch
+  const len = ropeFrom.distanceTo(ropeTo);
+  p.rope.visible = len > 0.3;
+  p.rope.position.copy(ropeFrom);
+  p.rope.lookAt(ropeTo);
+  p.rope.scale.set(1, 1, len);
+}
+
+// Zaubern-Knopf in der Nähe von Baum oder Felsen: Werkzeug benutzen statt zaubern.
+// Mit 🪄 (auto) sucht das Spiel das Werkzeug selbst aus. Hat man bewusst Axt, Spitzhacke oder Sense gewählt,
+// wird nur dieses Werkzeug benutzt. Mit Klettergurt oder Seilwinde wird nie gehackt oder gefällt.
 function useTool(p) {
   const pos = p.root.position;
   const foe = autoTarget(p, 6, 1.4);
   if (foe && foe.kind !== 'cage') return false;   // Schelme gehen vor
+  const sel = built[p.tool] ? p.tool : 'auto';
+  if (sel === 'harness' || sel === 'hook') return false;
+  if (sel === 'auto' && (p.climbing || (pos.y > 1.5 && rockTop(pos.x, pos.z) !== null))) return false;   // beim Klettern nicht aus Versehen hacken
+  const only = sel === 'auto' ? null : sel;
   const swing = (tool, x, z) => {
     p.toolShow = tool;
     p.toolT = 0.45;
@@ -2557,7 +2731,7 @@ function useTool(p) {
     p.faceT = 0.6;
   };
   // Sense: alles reife Getreide rund um den Spieler abmähen
-  if (inField(pos.x, pos.z, 1.5)) {
+  if ((!only || only === 'scythe') && inField(pos.x, pos.z, 1.5)) {
     const ripe = ripeNear(pos.x, pos.z, 2.6);
     if (ripe.length && built.scythe) {
       swing('scythe', ripe[0].x, ripe[0].z);
@@ -2573,16 +2747,29 @@ function useTool(p) {
       fxPlayerMsg(p.index, 'Hier ist das Getreide noch nicht reif. Es wächst wieder nach, bis es golden ist.', 3000);
     }
   }
-  const hit = blockAhead(p);
+  // Bewusst gewähltes Werkzeug, aber hier gibt es nichts dafür: trotzdem ausholen (und nicht zaubern)
+  const empty = () => {
+    if (!only) return false;
+    swing(only, pos.x + Math.sin(p.heading), pos.z + Math.cos(p.heading));
+    if ((p.emptyHintT || 0) < performance.now()) {
+      p.emptyHintT = performance.now() + 8000;
+      const what = { axe: 'Stell dich vor einen Baum, dann fällst du ihn mit der Axt.', pickaxe: 'Stell dich vor einen Felsberg, dann haust du mit der Spitzhacke Blöcke heraus.', scythe: 'Stell dich ins reife Getreide, dann mähst du es mit der Sense.' }[only];
+      fxPlayerMsg(p.index, `${what} Zum Zaubern wähl 🪄 aus (Taste E oder 1).`, 4000);
+    }
+    return true;
+  };
+  if (only === 'scythe') return empty();
+  const hit = (!only || only === 'pickaxe') && blockAhead(p);
   if (hit) {
     if (built.pickaxe) { swing('pickaxe', hit.cell.x, hit.cell.z); digBlock(p, hit.M, hit.cell); return true; }
     return false;
   }
+  if (only === 'pickaxe') return empty();
   const i = nearestTree(pos, 1.6);
-  if (i < 0) return false;
+  if (i < 0) return empty();
   const t = TREES[i];
   const ang = Math.abs(angleDiff(Math.atan2(t.x - pos.x, t.z - pos.z), p.heading));
-  if (ang > 1.3) return false;
+  if (ang > 1.3) return empty();
   if (built.axe) { swing('axe', t.x, t.z); chopTree(p, i); return true; }
   if ((p.axeHintT || 0) < performance.now()) {
     p.axeHintT = performance.now() + 12000;
@@ -2739,7 +2926,7 @@ $('wmClose').onclick = () => { $('worldMap').hidden = true; };
 function drawWorldMap() {
   const cv = $('wmCanvas'), ctx = cv.getContext('2d'), S = cv.width;
   // Sind schon ferne Inseln entdeckt, zeigt die Karte das ganze Meer
-  const farOpen = stones.some((st) => st.s.far && sectorOpen(st.s)), W = farOpen ? 950 : WORLD;
+  const farOpen = stones.some((st) => st.s.far && sectorOpen(st.s)), W = farOpen ? 1180 : WORLD;
   const k = S / (2 * W), toMap = (x, z) => [(x + W) * k, (z + W) * k];
   // Nebel über allem, was noch nicht offen ist
   const r = bounds.r;
@@ -3184,7 +3371,8 @@ function buildSnapshot() {
     t: 's',
     p: players.map((p) => [r2(p.root.position.x), r2(p.root.position.z), r2(p.heading), r2(p.bodyYaw), Math.round(p.hp),
       p.level, p.lives, p.weapon, p.special ? p.special.type : '', p.special ? r2(p.special.t) : 0,
-      r2(p.attackT), r2(p.attackDur), r2(p.dead), p.out ? 1 : 0, p.kills, p.moving, p.apples, MATERIALS.map((m) => p.pack[m]), p.toolShow, r2(p.root.position.y), Math.round(p.food ?? 100)]),
+      r2(p.attackT), r2(p.attackDur), r2(p.dead), p.out ? 1 : 0, p.kills, p.moving, p.apples, MATERIALS.map((m) => p.pack[m]), p.toolShow, r2(p.root.position.y), Math.round(p.food ?? 100),
+      p.tool, p.zip ? [r2(p.zip.ex), r2(p.zip.ey), r2(p.zip.ez), r2(Math.max(0, p.zip.fly - p.zip.t))] : 0]),
     e: enemies.map((e) => [e.id, e.archer ? 1 : 0, r2(e.root.position.x), r2(e.root.position.z), r2(e.root.rotation.y),
       e.hp, r2(e.wind), r2(e.strike), r2(e.dying), e.moving ? 1 : 0]),
     a: animals.map((c) => [c.id, c.type, r2(c.root.position.x), r2(c.root.position.z), r2(c.root.rotation.y), r2(c.dying), c.hp, r2(c.spd), c.state === 'stall' ? Math.round(c.food ?? 100) : -1,
@@ -3239,7 +3427,9 @@ function applySnapshot(s) {
   s.p.forEach((row, i) => {
     const p = players[i];
     if (!p) return;
-    const [x, z, heading, bodyYaw, hp, level, lives, weapon, spType, spT, attackT, attackDur, dead, out, kills, moving, apples, pack, tool, y, food] = row;
+    const [x, z, heading, bodyYaw, hp, level, lives, weapon, spType, spT, attackT, attackDur, dead, out, kills, moving, apples, pack, tool, y, food, sel, zip] = row;
+    if (sel) p.tool = sel;
+    p.zip = zip ? { ex: zip[0], ey: zip[1], ez: zip[2], t: 1, fly: 0 } : null;
     p.food = food ?? 100;
     p.apples = apples || 0;
     p.toolShow = tool || '';
@@ -3376,6 +3566,7 @@ function sendInput() {
   if (key !== lastSent) { conn.send(msg); lastSent = key; }
   if (p.swapReq) { conn.send({ t: 'swap' }); p.swapReq = false; }
   if (p.fortReq) { conn.send({ t: 'fort' }); p.fortReq = false; }
+  if (p.toolReq) { conn.send({ t: 'tool', v: p.toolReq }); p.toolReq = null; }
 }
 
 // ================= Spiel starten =================
@@ -3525,8 +3716,12 @@ const HELP = () => [
   ['🐉 Drache, Sternenfeuer und Korb', `Mit ${isTouch ? '🔄' : 'Q'} spuckt der Drache Sternenfeuer, das freche Schelme verzaubert. Das geht im Flug und am Boden: neben dem gelandeten Drachen stehen und ${isTouch ? '🔄' : 'Q'} drücken. In der Werkstatt gibt es den Drachenkorb 🧺. Lande, lauf mit deinen Tieren zum Drachen, dann hüpfen sie hinein (5 Hühner, 2 Kühe, 2 Wildschweine, 1 Reh). Bei deiner Festung oder beim Stall hüpfen sie wieder heraus.`],
   ['⛵ Boote und Inseln', `Hinter den Teichwiesen liegt ein großer See mit drei Schatzinseln 🎁. Am Westufer ist die Bootswerft ⚓: Dort baut ihr erst ein Floß 🛶 (${matText({ wood: 5 })}), dann ein Ruderboot 🚣 und zum Schluss ein Segelschiff ⛵. Jedes Boot ist schneller und stärker. Das Floß schafft nur ruhiges Wasser, das Ruderboot kommt durch hohe Wellen 🌊, nur das Segelschiff kommt durch den Strudel 🌀. Neben dem Boot ${talkKey()} drücken: einsteigen. Am Ufer nochmal: aussteigen. Was noch fehlt, steht im Rucksack 🎒.`],
   ['⚓ Hafen und Meer', 'Die ganze Welt ist eine Insel mit Strand rundherum. Ganz im Süden, unter Hügelhausen, ist der Hafen. Das grüne Ruderboot dort dürft ihr einfach nehmen. Segelschiff ⛵ und Dreimaster 🏴‍☠️ baut ihr im Hafen. Je weiter ihr hinausfahrt, desto höher die Wellen: Mit dem Ruderboot kommt ihr zur Muschelinsel, mit dem Segelschiff zum Möwenfelsen und nur mit dem Dreimaster durch den Sturm zur Pirateninsel.'],
-  ['🏝️ Ferne Inseln und Ritterboote', 'Weit draußen im Meer liegen drei ferne Inseln: die Sonneninsel 🌻, die Bergkrone 🏔️ und die Eisinsel ❄️. Nur der Dreimaster 🏴‍☠️ kommt so weit, und auf dem offenen Meer schiebt ihn ein kräftiger Wind. Folgt den Lichtstrahlen am Himmel! Draußen auf dem Meer zeigt die kleine Karte die Seekarte. Auf jeder Insel gibt es ein Dorf, Schätze und einen Reisestein. Die Ritterboote ⚔️ grüßen euch, wenn ihr nah heranfahrt.'],
-  ['🧗 Hügel, Berge und Klettergurt', 'Hügel könnt ihr einfach hochlaufen. Berge sind zu steil: Dafür braucht ihr einen Klettergurt 🧗 aus der Werkstatt. Mit ihm lauft ihr einfach gegen den Berg und klettert hoch, auch auf die Felsberge zu Hause. Über eine Kante lasst ihr euch am Seil wieder herunter.'],
+  ['🏝️ Ferne Inseln und Ritterboote', 'Weit draußen im Meer liegen drei ferne Inseln: die Sonneninsel 🌻, die Bergkrone 🏔️ und die Eisinsel ❄️. Nur der Dreimaster 🏴‍☠️ kommt so weit, und auf dem offenen Meer schiebt ihn ein kräftiger Wind. Draußen auf dem Meer zeigt die kleine Karte die Seekarte mit allen Inseln. Auf jeder Insel gibt es ein Dorf, Schätze und einen Reisestein. Die Ritterboote ⚔️ grüßen euch, wenn ihr nah heranfahrt.'],
+  ['🧗 Hügel, Berge und Klettergurt', 'Hügel könnt ihr einfach hochlaufen. Berge sind zu steil: Dafür braucht ihr einen Klettergurt 🧗 aus der Werkstatt. Mit ihm lauft ihr einfach gegen den Berg und klettert hoch, bis ganz auf den Gipfel, auch auf die Felsberge zu Hause. Über eine Kante von Fels oder Berg lasst ihr euch am Seil wieder herunter. Von Mauern und Treppen geht das nur, wenn ihr den Klettergurt unten links ausgewählt habt, damit niemand aus Versehen herunterfällt.'],
+  ['🧰 Werkzeug auswählen', 'Unten links ist eure Werkzeugleiste. Antippen oder Taste E (Spieler 2: Strg rechts), am Controller RB und LB, mit der Tastatur auch 1 bis 6. 🪄 heißt: zaubern, und Axt oder Spitzhacke kommen von selbst, wenn ihr vor einem Baum oder Felsen steht. Wählt ihr bewusst 🪓 Axt, ⛏️ Spitzhacke, 🌾 Sense, 🧗 Klettergurt oder 🪝 Seilwinde, dann habt ihr genau dieses Werkzeug in der Hand.'],
+  ['🔨 Boote ausbauen', 'Auf jedem Boot leuchtet an Deck eine Ausbau-Fläche 🔨. Setzt euch ins Boot und drückt die Festungs-Taste (F, 🏰 oder am Controller Y). Bezahlt wird aus dem Burglager. Stufe 1: 🪁 großes Segel und Wimpel (schneller). Stufe 2: 🛡️ starker Rumpf mit Schilden (kommt durch höhere Wellen). Stufe 3: 🐉 Drachenkopf und Sternenkanone (noch schneller, Feuerwerk mit der Wechsel-Taste).'],
+  ['🪝 Seilwinde', 'Die Seilwinde baut ihr in der Werkstatt, wenn ihr schon den Klettergurt habt. Auswählen, zu einem Felsen, Berg, einer Burgmauer oder dem Bergfried drehen und die Zauber-Taste drücken: Der Haken fliegt hin und ihr zieht euch hinüber, bis zu 50 Schritte weit. So kommt ihr von Fels zu Fels und sogar oben auf die Mauern der Schelmenburg. Von oben zaubert ihr auf die Schelme unten. Mit Seilwinde oder Klettergurt lasst ihr euch über die Kante wieder herunter.'],
+  ['🏰 Bergfried', 'Auf den mittleren Turm eurer Burg führt eine Holztreppe vom linken Wehrgang hinauf. Oben habt ihr den besten Blick!'],
   ['⛰️ Berge und Schätze', 'Die Berge sind aus Felsblöcken. Mit der Spitzhacke ⛏️ haust du Höhlen hinein. In den Bergen sind Schatztruhen 💎 versteckt. Wenn es glitzert, bist du ganz nah!'],
   ['🗺️ Weltkarte und Reisesteine', `Mit ${isTouch ? '🗺️' : 'M'} siehst du die Weltkarte. Die ganze Insel ist offen, rundherum ist Meer. Auf einem Reisestein (blauer Kreis) könnt ihr in ein anderes Gebiet reisen.`],
 ];
@@ -3618,6 +3813,8 @@ initGamepads({
     const p = players[i];
     if (!p || p.source !== 'local') return;
     if (what === 'swap') p.swapReq = true;
+    if (what === 'toolNext') p.toolReq = '+';
+    if (what === 'toolPrev') p.toolReq = '-';
     if (what === 'fort') p.fortReq = true;
     if (what === 'map') toggleWorldMap(p);
     if (what === 'bag') toggleBag(p);
@@ -3650,6 +3847,7 @@ async function hostNet(save) {
           if (d.t === 'i') p2.input = { fwd: d.f, turn: d.u, attack: !!d.a };
           if (d.t === 'swap') p2.swapReq = true;
           if (d.t === 'fort') p2.fortReq = true;
+          if (d.t === 'tool' && typeof d.v === 'string') p2.toolReq = d.v;
           if (d.t === 'travel') travelTo(p2, d.s | 0);
           if (d.t === 'dlg') pickDialog(p2, d.k);
         });
@@ -3713,6 +3911,7 @@ function makeSave() {
       rock: MASSIFS.map(dugKey),
       treasures,
       islands: islandKey(),
+      boatLv: boatLevels(),
       far: farKey(),
     });
   }
@@ -3757,6 +3956,7 @@ function applySave(s) {
     });
     if (s.trough !== undefined) { farm.trough = int(s.trough, 0, TROUGH_MAX); showTrough(farm.trough); }
     applyIslandKey(s.islands);
+    applyBoatLevels(s.boatLv);
     applyFarKey(s.far);
     refreshStones();
     applyFieldKey(s.field);

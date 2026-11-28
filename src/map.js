@@ -23,7 +23,7 @@ export const WERFT = { x1: 73, x2: 82.5, z1: 42, z2: 62 };
 
 // Die ganze Welt ist eine Insel: rundherum Strand und Meer. Die Küste ist ein Quadrat mit runden Ecken,
 // das mit ein paar Wellen ausgebeult wird, damit es wie eine echte Insel aussieht. Nur beim Hafen ist sie gerade.
-export const COAST = { c: 286, r: 95, beach: 9, limit: 900 };
+export const COAST = { c: 286, r: 95, beach: 9, limit: 1250 };
 export function coastWobble(a) {
   const w = 5 + 9 * Math.sin(3 * a + 1) + 6 * Math.sin(5 * a + 2) + 3.5 * Math.sin(11 * a + 0.5) + 2 * Math.sin(17 * a + 4);
   let d = Math.abs(a - Math.PI / 2);   // Hafen im Süden (+z)
@@ -115,23 +115,31 @@ export const sectorLevel = (s) => WORLD_LEVELS.findIndex((r) => Math.max(Math.ab
 // Mit dem Dreimaster erreicht man drei weitere Inseln. Jede hat ein Dorf, aber jede ist anders gebaut:
 // Hügel kann man hochlaufen, Berge sind zu steil: dafür braucht man einen Klettergurt.
 // Alle Maße relativ zur Inselmitte. hills: [dx, dz, Radius, Höhe] (sanft), mounts: [dx, dz, Radius, Höhe, Gipfelplatz] (steil)
+// Die fernen Inseln sind so groß wie eure Heimatinsel (Robert, 28.11.2026): etwa 560 Meter von Küste zu Küste.
+// Das Dorf liegt nah am Strand, damit man nach der Überfahrt nicht ewig laufen muss.
 export const FAR = [
-  { id: 'sonne', name: 'Sonneninsel', icon: '🌻', x: 600, z: 190, r: 64, seed: 1.1, beam: 0xffd54f,
-    village: { dx: -34, dz: 8, r: 15 }, ground: 0x5aa83c,
-    hills: [[8, -22, 17, 7], [22, 14, 15, 6], [-4, 30, 13, 5], [30, -20, 11, 4.5], [-18, -26, 12, 4], [4, 6, 9, 3]],
+  { id: 'sonne', name: 'Sonneninsel', icon: '🌻', x: 790, z: 130, r: 275, seed: 1.1, beam: 0xffd54f,
+    village: { dx: -185, dz: 30, r: 15 }, ground: 0x5aa83c,
+    hills: [[34, -92, 38, 11], [92, 58, 34, 10], [-16, 126, 30, 8], [126, -84, 26, 7], [-76, -110, 28, 7], [16, 24, 22, 5],
+            [-120, 120, 30, 9], [170, 20, 32, 10], [60, 180, 28, 8], [-60, -200, 30, 9], [190, -150, 24, 7], [-170, -40, 22, 6], [110, 140, 20, 6]],
     mounts: [],
-    chests: [{ id: 'huegel', name: 'Hügelschatz', dx: 8, dz: -22, loot: ['gold', 'gold', 'gold', 'gold', 'star', 'star', 'bread', 'life'] }] },
-  { id: 'berg', name: 'Bergkrone', icon: '🏔️', x: 40, z: 660, r: 72, seed: 2.3, beam: 0xff7043,
-    village: { dx: -10, dz: -46, r: 16 }, ground: 0x4f8f3a,
-    hills: [[-36, 4, 14, 5], [34, -26, 13, 5], [-24, 38, 12, 4]],
-    mounts: [[6, 10, 30, 36, 3.6]],
-    chests: [{ id: 'adler', name: 'Adlernest', dx: 6, dz: 10, peak: true, loot: ['gold', 'gold', 'gold', 'gold', 'gold', 'gold', 'star', 'star', 'star', 'life', 'life'] }] },
-  { id: 'eis', name: 'Eisinsel', icon: '❄️', x: -600, z: 250, r: 62, seed: 3.7, beam: 0x80deea, snow: true,
-    village: { dx: 34, dz: 10, r: 14 }, ground: 0x8fae9a,
-    hills: [[10, 30, 13, 5], [-8, 36, 11, 4], [16, -6, 10, 4]],
-    mounts: [[-16, -12, 22, 26, 3.2], [-34, 22, 14, 15, 2.6]],
-    chests: [{ id: 'gipfel', name: 'Gipfelschatz', dx: -16, dz: -12, peak: true, loot: ['gold', 'gold', 'gold', 'gold', 'star', 'star', 'star', 'life'] },
-      { id: 'tal', name: 'Schneehöhle', dx: 10, dz: 30, loot: ['gold', 'gold', 'star', 'bread'] }] },
+    chests: [{ id: 'huegel', name: 'Hügelschatz', dx: 34, dz: -92, loot: ['gold', 'gold', 'gold', 'gold', 'star', 'star', 'bread', 'life'] },
+      { id: 'sonnenhuegel', name: 'Sonnenhügel', dx: 170, dz: 20, loot: ['gold', 'gold', 'gold', 'star', 'bread'] },
+      { id: 'blumenwiese', name: 'Blumenwiese', dx: -60, dz: -200, loot: ['gold', 'gold', 'star', 'star', 'heart'] }] },
+  { id: 'berg', name: 'Bergkrone', icon: '🏔️', x: 40, z: 870, r: 290, seed: 2.3, beam: 0xff7043,
+    village: { dx: -30, dz: -220, r: 16 }, ground: 0x4f8f3a,
+    hills: [[-144, 16, 32, 8], [136, -104, 30, 8], [-96, 152, 28, 7], [-190, -110, 26, 7], [200, 90, 30, 8], [80, -200, 24, 6]],
+    mounts: [[24, 40, 72, 65, 6], [-150, -10, 36, 32, 4], [150, 170, 40, 36, 4.5]],
+    chests: [{ id: 'adler', name: 'Adlernest', dx: 24, dz: 40, peak: true, loot: ['gold', 'gold', 'gold', 'gold', 'gold', 'gold', 'star', 'star', 'star', 'life', 'life'] },
+      { id: 'falke', name: 'Falkenspitze', dx: 150, dz: 170, peak: true, loot: ['gold', 'gold', 'gold', 'gold', 'star', 'star', 'life'] },
+      { id: 'talhof', name: 'Talschatz', dx: 200, dz: 90, loot: ['gold', 'gold', 'star', 'bread'] }] },
+  { id: 'eis', name: 'Eisinsel', icon: '❄️', x: -790, z: 210, r: 270, seed: 3.7, beam: 0x80deea, snow: true,
+    village: { dx: 200, dz: 50, r: 14 }, ground: 0x8fae9a,
+    hills: [[44, 130, 30, 8], [-34, 156, 26, 7], [70, -26, 24, 6], [-150, 160, 28, 7], [120, 180, 24, 6], [-200, -60, 26, 7]],
+    mounts: [[-70, -52, 54, 47, 5], [-148, 96, 34, 27, 3.6], [60, -170, 44, 38, 4.5]],
+    chests: [{ id: 'gipfel', name: 'Gipfelschatz', dx: -70, dz: -52, peak: true, loot: ['gold', 'gold', 'gold', 'gold', 'star', 'star', 'star', 'life'] },
+      { id: 'tal', name: 'Schneehöhle', dx: 44, dz: 130, loot: ['gold', 'gold', 'star', 'bread'] },
+      { id: 'eiszapfen', name: 'Eiszapfenberg', dx: 60, dz: -170, peak: true, loot: ['gold', 'gold', 'gold', 'star', 'star', 'life'] }] },
 ];
 for (const I of FAR) {
   I.vx = I.x + I.village.dx; I.vz = I.z + I.village.dz;

@@ -111,6 +111,18 @@
   body.touch .desk { display: none; }
   body.touch .mobileOnly { display: block; }
 
+  /* ---------- Werkzeugleiste ---------- */
+  .tools { position: fixed; left: 10px; bottom: 12px; display: none; flex-direction: row; gap: 6px; z-index: 6; }
+  body.touch .tools { bottom: 168px; }
+  body.split .tools { bottom: 70px; }
+  #tools1 { left: calc(50% + 10px); }
+  body.full #tools0 { left: 10px; }
+  .toolbtn { position: relative; width: 52px; height: 52px; border-radius: 14px; border: 3px solid #fff8; background: #0006; color: #fff;
+             font-size: 28px; line-height: 1; padding: 0; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  .toolbtn.on { border-color: #ffd54f; background: #ffd54f55; box-shadow: 0 0 10px #ffd54f; }
+  .toolbtn small { position: absolute; right: 3px; bottom: 1px; font-size: 11px; font-weight: bold; text-shadow: 0 1px 2px #000; }
+  @media (max-height: 520px) { .toolbtn { width: 42px; height: 42px; font-size: 22px; border-radius: 11px; } .tools { gap: 4px; } }
+
   /* ---------- Touch-Steuerung ---------- */
   #touch { display: none; }
   body.touch.playing #touch { display: block; }
@@ -281,6 +293,8 @@
 </div>
 <button id="saveBtn" title="Spielstand als Datei speichern">💾 Speichern</button>
 <div id="store" hidden></div>
+<div class="tools" id="tools0"></div>
+<div class="tools" id="tools1"></div>
 
 <div id="voice" hidden>
   <span id="vStatus"></span>

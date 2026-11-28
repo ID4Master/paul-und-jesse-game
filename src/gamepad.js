@@ -207,7 +207,9 @@ export function pollGamepads(dt) {
     if (!atk) blockA[g.index] = false;
     if (atk && !blockA[g.index]) inp.attack = true;
     if (fwd || turn || atk || g.buttons.some((b, n) => pressed(g, n))) usedBy[i] = true;
-    if (edge(BTN.X) || edge(BTN.LB) || edge(BTN.RB)) api.action(i, 'swap');
+    if (edge(BTN.X)) api.action(i, 'swap');
+    if (edge(BTN.RB)) api.action(i, 'toolNext');
+    if (edge(BTN.LB)) api.action(i, 'toolPrev');
     if (edge(BTN.Y)) api.action(i, 'fort');
     if (edge(BTN.B)) api.action(i, 'bag');
     if (edge(BTN.BACK)) api.action(i, 'map');
@@ -219,4 +221,4 @@ export function pollGamepads(dt) {
   settle();
 }
 
-export const PAD_HELP = 'Linker Stick oder Steuerkreuz: laufen, rechter Stick: umdrehen. A (✕) oder RT: zaubern und reden. X (□), LB oder RB: Zauber wechseln. Y (△): Festung. B (○): Rucksack. Back/Share: Weltkarte. Start/Options: Menü. LT: Tipps. Im Menü unter „Controller einstellen“ kannst du wählen, ob Stick oder Steuerkreuz zum Laufen zählen und wie schnell du dich drehst. In Fenstern und Menüs: Steuerkreuz wählen, A drücken, B schließt.';
+export const PAD_HELP = 'Linker Stick oder Steuerkreuz: laufen, rechter Stick: umdrehen. A (✕) oder RT: zaubern und reden. X (□): Zauber wechseln. RB und LB: Werkzeug wählen (🪄 🪓 ⛏️ 🌾 🧗 🪝). Y (△): Festung. B (○): Rucksack. Back/Share: Weltkarte. Start/Options: Menü. LT: Tipps. Im Menü unter „Controller einstellen“ kannst du wählen, ob Stick oder Steuerkreuz zum Laufen zählen und wie schnell du dich drehst. In Fenstern und Menüs: Steuerkreuz wählen, A drücken, B schließt.';

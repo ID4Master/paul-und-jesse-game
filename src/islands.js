@@ -30,7 +30,7 @@ export const FAR_SECTORS = FAR.map((I) => ({ id: 'far_' + I.id, island: I.id, na
 // ---------- Gelände ----------
 const SAND = new THREE.Color(0xe2cf9f), SNOWSAND = new THREE.Color(0xd8d6cc), ROCK = new THREE.Color(0x6e6862), SNOW = new THREE.Color(0xf4f7fa), DIRT = new THREE.Color(0xb08a5c);
 function buildTerrain(I, group, low) {
-  const step = low ? 2.4 : 1.6;
+  const step = low ? 3.4 : 2.4;   // die Inseln sind groß: etwas gröberes Gitter, damit das Spiel schnell bleibt
   const size = 2 * (I.r * 1.25 + 8), n = Math.round(size / step);
   const geo = new THREE.PlaneGeometry(size, size, n, n);
   geo.rotateX(-Math.PI / 2);
@@ -39,15 +39,28 @@ function buildTerrain(I, group, low) {
   const c = new THREE.Color(), base = new THREE.Color(I.ground);
   const rnd = seeded(I.seed + 5);
   const peak = Math.max(1, ...I.mounts.map((m) => m[3]));
+  // Erst alle Höhen ausrechnen, dann die Steilheit aus den Nachbarpunkten (viel schneller als farSlope für jeden Punkt)
+  const H = new Float32Array(pos.count), D = new Float32Array(pos.count);
   for (let k = 0; k < pos.count; k++) {
     const x = pos.getX(k) + I.x, z = pos.getZ(k) + I.z;
-    const d = farDist(x, z);
+    D[k] = farDist(x, z);
+    H[k] = D[k] < 0 ? farH(x, z) : 0;
+  }
+  const row = n + 1;
+  const slopeAt = (k) => {
+    const i = k % row, j = (k / row) | 0;
+    const l = H[k - (i > 0 ? 1 : 0)], r = H[k + (i < n ? 1 : 0)], u = H[k - (j > 0 ? row : 0)], d = H[k + (j < n ? row : 0)];
+    return Math.hypot(r - l, d - u) / (2 * step);
+  };
+  for (let k = 0; k < pos.count; k++) {
+    const x = pos.getX(k) + I.x, z = pos.getZ(k) + I.z;
+    const d = D[k];
     let y;
     if (d >= 0) {
-      y = 0.06 - d * 0.3;   // unter Wasser tiefer (so verläuft die Wasserlinie genau an der Küste)
+      y = 0.06 - Math.min(d, 30) * 0.3;   // unter Wasser tiefer (so verläuft die Wasserlinie genau an der Küste)
       c.copy(SAND);
     } else {
-      const h = farH(x, z), s = farSlope(x, z);
+      const h = H[k], s = slopeAt(k);
       y = Math.max(h + 0.08, 0.06 + Math.min(0.06, -d * 0.04));
       const vd = Math.hypot(x - I.vx, z - I.vz);
       if (d > -5) c.copy(I.snow ? SNOWSAND : SAND);
@@ -58,6 +71,7 @@ function buildTerrain(I, group, low) {
       } else {
         c.copy(base).offsetHSL((rnd() - 0.5) * 0.03, 0, (rnd() - 0.5) * 0.06 + Math.min(0.08, h * 0.01));
         if (I.snow) c.lerp(SNOW, 0.55 + rnd() * 0.25);
+        else if (I.mounts.length && h > peak * 0.8) c.lerp(SNOW, 0.8);   // flacher Gipfel: Schnee
         if (d > -8) c.lerp(I.snow ? SNOWSAND : SAND, (d + 8) / 3 * 0.6);
       }
     }
@@ -109,7 +123,7 @@ function instanced(group, geo, mat, spots, place) {
 
 function buildTrees(I, group, low) {
   const rnd = seeded(I.seed + 11);
-  const spots = landSpots(I, low ? 35 : 70, rnd, (x, z) => farSlope(x, z) < 0.7);
+  const spots = landSpots(I, low ? 220 : 480, rnd, (x, z) => farSlope(x, z) < 0.7);
   for (const t of spots) circles.push({ x: t.x, z: t.z, r: 0.45 * t.s });
   if (I.id === 'sonne') {
     // Laubbäume und Sonnenblumen
@@ -117,7 +131,7 @@ function buildTrees(I, group, low) {
     const crowns = instanced(group, new THREE.IcosahedronGeometry(2.1, 1), std(0xffffff, { flatShading: true }), spots, (t) => { v4.set(t.x, t.y + 4.2 * t.s, t.z); q4.setFromAxisAngle(up, t.a); s4.setScalar(t.s); });
     const col = new THREE.Color();
     spots.forEach((t, k) => crowns.setColorAt(k, col.setHSL(0.22 + rnd() * 0.08, 0.5, 0.3 + rnd() * 0.1)));
-    const flowers = landSpots(I, low ? 60 : 140, rnd, (x, z) => farSlope(x, z) < 0.6);
+    const flowers = landSpots(I, low ? 350 : 900, rnd, (x, z) => farSlope(x, z) < 0.6);
     instanced(group, new THREE.CylinderGeometry(0.04, 0.05, 1.3, 5), std(0x558b2f), flowers, (f) => { v4.set(f.x, f.y + 0.65, f.z); q4.identity(); s4.setScalar(f.s); });
     instanced(group, new THREE.CylinderGeometry(0.28, 0.28, 0.08, 10).rotateX(Math.PI / 2.4), std(0xffc107, { emissive: 0x332200 }), flowers, (f) => { v4.set(f.x, f.y + 1.32 * f.s, f.z); q4.setFromAxisAngle(up, f.a); s4.setScalar(f.s); });
     return;
@@ -135,7 +149,7 @@ function buildTrees(I, group, low) {
 // Felsbrocken auf den Bergen und am Strand
 function buildBoulders(I, group) {
   const rnd = seeded(I.seed + 17);
-  const spots = landSpots(I, 40, rnd, (x, z) => farSlope(x, z) >= STEEP || farDist(x, z) > -10);
+  const spots = landSpots(I, 220, rnd, (x, z) => farSlope(x, z) >= STEEP || farDist(x, z) > -10);
   instanced(group, new THREE.IcosahedronGeometry(0.8, 0), std(0x9e9a92, { flatShading: true }), spots, (b) => { v4.set(b.x, b.y + 0.2, b.z); q4.setFromAxisAngle(up, b.a); s4.set(b.s, b.s * 0.7, b.s * 1.1); });
 }
 
@@ -175,7 +189,7 @@ function buildVillage(I, group) {
   group.add(sign);
 }
 
-// Leuchtfeuer: ein Turm mit Licht und ein hoher Lichtstrahl, den man von weit her sieht
+// Leuchtfeuer: ein Turm mit Licht (der hohe Lichtstrahl am Himmel ist weg, Robert wollte ihn nicht mehr)
 function buildBeacon(I, scene, group) {
   const bx = I.vx + 13, bz = I.vz + 4;
   const stone = std(0xbdb6a6);
@@ -185,12 +199,7 @@ function buildBeacon(I, scene, group) {
   const fire = new THREE.Mesh(new THREE.OctahedronGeometry(0.8), new THREE.MeshBasicMaterial({ color: I.beam }));
   fire.position.set(bx, 6.1, bz);
   group.add(fire);
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 160, 12, 1, true),
-    new THREE.MeshBasicMaterial({ color: I.beam, transparent: true, opacity: 0.3, depthWrite: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
-  beam.position.set(bx, 86, bz);
-  beam.renderOrder = 4;
-  scene.add(beam);
-  beams.push({ beam, fire });
+  beams.push({ fire });
 }
 
 function buildChests(I, group) {
@@ -251,7 +260,7 @@ export function buildFarIslands(scene, { low = false } = {}) {
     mergeGroup(group, keep);
     buildTrees(I, group, low);
     buildBoulders(I, group);
-    if (I.id === 'sonne') for (const [dx, dz] of [[-6, 40], [14, 44], [44, 4]]) { const x = I.x + dx, z = I.z + dz; if (farDist(x, z) < -6) addPalm(group, x, z, farH(x, z)); }
+    if (I.id === 'sonne') for (let k = 0; k < 24; k++) { const a = k * 0.27 + 1.9, rr = I.r * 0.84; const x = I.x + Math.cos(a) * rr, z = I.z + Math.sin(a) * rr; if (farDist(x, z) < -6) addPalm(group, x, z, farH(x, z)); }
   }
 }
 // Häuser, die in diese Gruppe gebaut wurden
@@ -301,17 +310,17 @@ function knightParts(x, z, tabard, face = 0) {
   return ps.map((g) => g.applyMatrix4(rot));
 }
 const KNIGHTS = [
-  { name: 'Löwenherz', around: 'berg', R: 112, dir: 1, ph: 0, speed: 5, tabard: 0xc62828 },
-  { name: 'Adlerflügel', around: 'berg', R: 128, dir: -1, ph: 2.2, speed: 4.5, tabard: 0x1565c0 },
-  { name: 'Sonnenstrahl', around: 'sonne', R: 100, dir: 1, ph: 1, speed: 5, tabard: 0xf9a825 },
-  { name: 'Eisbrecher', around: 'eis', R: 96, dir: -1, ph: 4, speed: 4.5, tabard: 0x00838f },
+  { name: 'Löwenherz', around: 'berg', R: 345, dir: 1, ph: 0, speed: 5, tabard: 0xc62828 },
+  { name: 'Adlerflügel', around: 'berg', R: 365, dir: -1, ph: 2.2, speed: 4.5, tabard: 0x1565c0 },
+  { name: 'Sonnenstrahl', around: 'sonne', R: 330, dir: 1, ph: 1, speed: 5, tabard: 0xf9a825 },
+  { name: 'Eisbrecher', around: 'eis', R: 325, dir: -1, ph: 4, speed: 4.5, tabard: 0x00838f },
   { name: 'Burgwache', around: 'home', R: 115, dir: 1, ph: 0.6, speed: 5, tabard: 0x6a1b9a },
 ];
 const TIPS = {
   berg: 'Auf der Bergkrone liegt ganz oben auf dem Berg ein Adlernest mit einem großen Schatz. Ohne Klettergurt 🧗 kommt da aber keiner hoch!',
   sonne: 'Auf der Sonneninsel gibt es viele Hügel. Die kann jeder hochlaufen. Auf dem höchsten Hügel soll ein Schatz liegen!',
   eis: 'Auf der Eisinsel ist es bitterkalt. Auf dem großen Schneeberg wartet ein Gipfelschatz, aber nur wer klettern kann, kommt hinauf.',
-  home: 'Wir bewachen eure Insel! Folgt den Leuchtfeuern 🔆 am Himmel, dann findet ihr die fernen Inseln.',
+  home: 'Wir bewachen eure Insel! Schaut auf die Seekarte 🗺️ (die kleine Karte oben rechts), dann findet ihr die fernen Inseln.',
 };
 
 function shipPos(k, t) {
@@ -367,7 +376,7 @@ export function poseFarIslands(dt, viewers) {
     if (u.flag) u.flag.rotation.x = Math.sin(time * 6 + s.k.ph) * 0.25;
   }
   for (const I of FAR) I.group.visible = viewers.some((v) => Math.hypot(v.x - I.x, v.z - I.z) < I.r + 300);
-  beams.forEach((b, k) => { b.beam.material.opacity = 0.22 + Math.sin(time * 2 + k) * 0.08; b.fire.rotation.y += dt * 2; });
+  beams.forEach((b) => { b.fire.rotation.y += dt * 2; });
   for (const c of chests) {
     const { lid, glow } = c.g.userData;
     c.t += dt;
@@ -433,7 +442,7 @@ export const farMapMarks = () => [
 ];
 // Seekarte für die kleine Karte, wenn man weit draußen ist
 let chartBase = null;
-const CH = 950;
+const CH = 1180;
 export const chartPos = (x, z, px) => [((x + CH) / (2 * CH)) * px, ((z + CH) / (2 * CH)) * px];
 function drawChartBase(px) {
   const cv = document.createElement('canvas');

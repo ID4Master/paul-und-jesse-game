@@ -3,7 +3,7 @@ import { WORLD, bounds, rand, noise3, std, mesh, circles, boxes, blocked } from 
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
 import { makeGrassField, makeFlowers, updateGrass } from './grass.js';
 import { brickTex, tileTex, grassTex, dirtTex, worldUVBox, worldUVCyl } from './textures.js';
-import { addWallWalk } from './castlewalk.js';
+import { addWallWalk, addEnemyWalls, KEEP_TOP } from './castlewalk.js';
 import { PATHS, PATH_W, pathDist, nearVillage, nearFarm, nearSee } from './map.js';
 
 export const HOME = { x: 0, z: 80 };
@@ -70,11 +70,15 @@ function addHomeCastle(scene) {
   addWall(scene, cx - 10, cz - 10, cx - 3, cz - 10);   // Tor in der Mitte
   addWall(scene, cx + 3, cz - 10, cx + 10, cz - 10);
   for (const [tx, tz] of [[-10, -10], [10, -10], [-10, 10], [10, 10]]) addTower(scene, cx + tx, cz + tz, 2, 8, roof);
-  scene.add(mesh(sbox(6, 9, 6), stone, cx, 4.5, cz));
-  const keepRoof = mesh(roofCone(5, 4, 4), roof, cx, 11, cz);
-  keepRoof.rotation.y = Math.PI / 4;
-  scene.add(keepRoof);
-  addFlag(scene, cx, 13, cz, 0x1e63d6);
+  // Bergfried: oben flach mit Zinnen, man kommt über eine Holztreppe vom Wehrgang hinauf (castlewalk.js)
+  scene.add(mesh(sbox(6, KEEP_TOP, 6), stone, cx, KEEP_TOP / 2, cz));
+  for (let t = -2.5; t <= 2.5; t += 1.25) {
+    for (const [mx, mz] of [[t, -2.75], [t, 2.75], [-2.75, t], [2.75, t]]) {
+      if (mx === -2.75 && Math.abs(mz) < 1.4) continue;   // dort kommt die Treppe an
+      scene.add(mesh(merlonGeo, darkStone, cx + mx, KEEP_TOP + 0.4, cz + mz));
+    }
+  }
+  addFlag(scene, cx + 2.2, KEEP_TOP, cz + 2.2, 0x1e63d6);
   addBox(cx - 3, cx + 3, cz - 3, cz + 3);
   addWallWalk(scene, cx, cz);   // Wehrgang mit Treppe: man kann auf der Burgmauer herumlaufen
 }
@@ -123,6 +127,7 @@ function addEnemyCastle(scene) {
   }
   scene.add(mesh(new THREE.BoxGeometry(2.4, 3.5, 0.15), std(0x4e342e), cx, 1.75, kz + 6.05));
   addFlag(scene, cx, 14.8, kz, 0xc62828, 1.5);
+  addEnemyWalls(cx, cz, S, H, T, front, kz);   // oben begehbar (mit der Seilwinde)
   // Häuser im Burghof
   addHouse(scene, cx + 11, cz + 8, 6, 8, 0x8d2b2b);
   addHouse(scene, cx - 11, cz + 9, 6, 6, 0x8d2b2b);

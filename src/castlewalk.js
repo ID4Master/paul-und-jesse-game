@@ -15,8 +15,11 @@ const IN = 0.45;                    // Abstand der Laufkante zur sichtbaren Kant
 // Festturm (wird in der Werkstatt gebaut): Lage relativ zur Burgmitte
 export const TOWER_REL = { x: 3.8, z: 5.8 };
 export const TOWER_TOP = 12;
+// Bergfried in der Burgmitte (6 × 6 Meter): oben eine Plattform, eine Holztreppe führt vom linken Wehrgang hinauf
+export const KEEP_TOP = 9;
+const KEEP_STAIR = 1.2;             // halbe Breite der Treppe
 const TOWER_R = 1.3;
-const SPIRAL = { r1: 1.8, r2: 2.3, phi0: Math.PI / 2, span: Math.PI * 3.5, rise: TOWER_TOP - WALK_H };
+const SPIRAL = { r1: 1.45, r2: 2.6, phi0: Math.PI / 2, span: Math.PI * 3.5, rise: TOWER_TOP - WALK_H };
 const TOP_GAP = 1.1;                // Öffnung im Turmdach, wo die Wendeltreppe ankommt (Bogenmaß)
 
 const surfaces = [];                // { type: 'rect' | 'ramp' | 'spiral' | 'disc', ..., on?: () => bool }
@@ -30,10 +33,10 @@ function surfaceHeight(s, x, z, y) {
   if (s.type === 'rect') {
     return x >= s.x1 && x <= s.x2 && z >= s.z1 && z <= s.z2 ? s.h : null;
   }
-  if (s.type === 'ramp') {   // steigt in z-Richtung von h0 (bei z1) auf h1 (bei z2)
+  if (s.type === 'ramp') {   // steigt in z-Richtung von h0 (bei z1) auf h1 (bei z2), mit axis 'x' in x-Richtung
     if (x < s.x1 || x > s.x2 || z < s.z1 || z > s.z2) return null;
-    const t = (z - s.z1) / (s.z2 - s.z1);
-    return Math.max(0, Math.min(s.h1, s.h0 + (s.h1 - s.h0) * t + s.lift));
+    const t = s.axis === 'x' ? (x - s.x1) / (s.x2 - s.x1) : (z - s.z1) / (s.z2 - s.z1);
+    return Math.max(0, Math.min(s.max ?? s.h1, s.h0 + (s.h1 - s.h0) * t + s.lift));
   }
   const dx = x - s.x, dz = z - s.z, r = Math.hypot(dx, dz);
   if (s.type === 'disc') {
@@ -73,7 +76,7 @@ function tallBlocked(x, z, h) {
 export const rockHooks = { top: () => null, cave: () => false };
 
 // Höchste Fläche, die man von Höhe y aus erreicht (oder null, wenn man dort nicht stehen kann).
-// climb: mit Klettergurt geht es auch steile Berghänge hoch.
+// climb: mit Klettergurt geht es auch steile Berghänge hoch (1 = automatisch, 2 = Klettergurt bewusst ausgewählt).
 export function floorAt(x, z, y, climb = false) {
   let best = null;
   // Boden: auf den fernen Inseln gibt es Hügel (hochlaufen) und Berge (zu steil, außer mit Klettergurt)
@@ -95,7 +98,15 @@ export function floorAt(x, z, y, climb = false) {
 function climbTop(x, z) {
   const rt = rockHooks.top(x, z);
   if (rt !== null) return rt;
-  if (blocked(x, z, 0.05)) return null;
+  if (blocked(x, z, 0.05)) {
+    // knapp vor einem Felsblock: dessen Oberkante nehmen (sonst bleibt man an der Kante hängen)
+    let best = null;
+    for (const [ox, oz] of [[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) {
+      const t = rockHooks.top(x + ox, z + oz);
+      if (t !== null && (best === null || t < best)) best = t;
+    }
+    return best;
+  }
   return farH(x, z);
 }
 
@@ -112,17 +123,36 @@ function floorBelow(x, z, y) {
   return best;
 }
 
+// Steht man gerade auf etwas Gebautem (Wehrgang, Treppe, Turm), und nicht auf Fels oder Berg?
+function onBuilt(x, z, y) {
+  const g = Math.max(farH(x, z), rockHooks.top(x, z) ?? -1);
+  if (Math.abs(g - y) < 0.3) return false;
+  for (const s of surfaces) {
+    if (!on(s)) continue;
+    const h = surfaceHeight(s, x, z, y);
+    if (h !== null && Math.abs(h - y) < 0.3) return true;
+  }
+  return false;
+}
+
 // Wie move() aus util.js, aber mit Treppen, Wehrgang und Turm.
 // Mit Klettergurt (climb) klettert man Felsen und steile Berge hoch und seilt sich wieder ab.
 // Gibt 0 (nichts), 1 (gelaufen) oder 2 (geklettert) zurück.
-export function moveClimb(obj, dx, dz, climb = false) {
+export function moveClimb(obj, dx, dz, climb = 0) {
   const p = obj.position;
   const gNow = farH(p.x, p.z);
   if (p.y < gNow - 0.05) p.y = gNow;   // steckt man im Boden (z. B. nach dem Hinbeamen), wieder obendrauf
-  if (climb && p.y < 2.6 && rockHooks.cave(p.x, p.z)) climb = false;   // in der Höhle ist über einem nur Fels
+  if (climb && p.y < 2.6 && rockHooks.cave(p.x, p.z)) climb = 0;   // in der Höhle ist über einem nur Fels
   let res = 0;
   const step = (nx, nz, d) => {
+    if (!d) return;
     const h = floorAt(nx, nz, p.y, climb);
+    if (h !== null && obj.userData.cling && h < p.y - 0.05) {
+      // hängt an der Wand und rutscht seitlich: in der Höhe bleiben (sonst fängt das Klettern immer wieder unten an)
+      p.x = nx; p.z = nz;
+      res = Math.max(res, 1);
+      return;
+    }
     if (h !== null) {
       if (climb && h > p.y + 0.01 && farSlope(nx, nz) >= FAR_STEEP) res = 2;
       else res = Math.max(res, 1);
@@ -131,7 +161,7 @@ export function moveClimb(obj, dx, dz, climb = false) {
     }
     if (!climb || !d) return;
     const top = climbTop(nx, nz);
-    if (top === null || top - p.y > 6) return;
+    if (top === null || top - p.y > 60) return;
     if (top > p.y) {
       // an der Wand hoch
       p.y = Math.min(top, p.y + Math.abs(d) * 1.1);
@@ -139,7 +169,10 @@ export function moveClimb(obj, dx, dz, climb = false) {
       obj.userData.cling = true;
       if (top - p.y <= STEP) { p.x = nx; p.z = nz; p.y = top; }
     } else {
-      // über die Kante: weiter oben bleiben, settle() lässt einen dann am Seil herunter
+      // über die Kante: weiter oben bleiben, settle() lässt einen dann am Seil herunter.
+      // Von Mauer, Treppe und Turm aber nur, wenn man den Klettergurt bewusst ausgewählt hat
+      // (sonst fällt man aus Versehen von der Wendeltreppe).
+      if (climb < 2 && onBuilt(p.x, p.z, p.y)) return;
       p.x = nx; p.z = nz;
       res = Math.max(res, 1);
       obj.userData.cling = false;
@@ -158,6 +191,20 @@ export function settle(obj, dt) {
   if (below >= p.y - 0.01) return false;
   p.y = Math.max(below, p.y - dt * 7);
   return true;
+}
+
+// Seilwinde: Wie hoch kann man an dieser Stelle oben stehen? (Fels, Berg, Mauer, Turm ...)
+// Gibt { h, built } zurück: built = auf etwas Gebautem
+export function topAt(x, z) {
+  let h = farH(x, z), b = false;
+  const rt = rockHooks.top(x, z);
+  if (rt !== null && rt > h) h = rt;
+  for (const s of surfaces) {
+    if (!on(s)) continue;
+    const sh = surfaceHeight(s, x, z, 1e4);
+    if (sh !== null && sh > h + 0.01 && !tallBlocked(x, z, sh)) { h = sh; b = true; }
+  }
+  return { h, built: b };
 }
 
 // Bodenhöhe für Kamera und Gegenstände: ferne Inseln und Felsberge
@@ -234,7 +281,8 @@ export function addWallWalk(scene, cx, cz) {
   railing(scene, cx - 3, cz - 9.6, cx + 3, cz - 9.6);
   // Innen ein Geländer, außer an der Treppe (rechts vorne) und an der Turmtreppe (hinten)
   railing(scene, cx - i, cz - i, cx + i, cz - i);
-  railing(scene, cx - i, cz - i, cx - i, cz + i);
+  railing(scene, cx - i, cz - i, cx - i, cz - KEEP_STAIR - 0.1);   // Lücke für die Treppe zum Bergfried
+  railing(scene, cx - i, cz + KEEP_STAIR + 0.1, cx - i, cz + i);
   railing(scene, cx - i, cz + i, cx + TOWER_REL.x - 2.7, cz + i);
   railing(scene, cx + TOWER_REL.x + 1.4, cz + i, cx + i, cz + i);
   railing(scene, cx + i, cz - i, cx + i, cz + 1.8);
@@ -266,6 +314,45 @@ export function addWallWalk(scene, cx, cz) {
                   h0: WALK_H, rise: SPIRAL.rise, on: isOn });
   surfaces.push({ type: 'disc', x: tower.x, z: tower.z, r: 2.25, h: TOWER_TOP, gapR: 1.75,
                   gapAt: SPIRAL.phi0 + SPIRAL.span, gap: TOP_GAP, on: isOn });
+
+  // Holztreppe vom linken Wehrgang hinauf auf den Bergfried
+  const kx1 = cx - i, kx2 = cx - 3, run = kx2 - kx1, n2 = 14, rise = KEEP_TOP - WALK_H;
+  for (let k = 0; k < n2; k++) {
+    scene.add(mesh(new THREE.BoxGeometry(run / n2 + 0.05, 0.16, KEEP_STAIR * 2), wood, kx1 + (k + 0.5) * (run / n2), WALK_H + (rise * (k + 1)) / n2 - 0.08, cz));
+  }
+  for (const sd of [-1, 1]) {
+    // schräge Wangen links und rechts, mit Handlauf
+    const len = Math.hypot(run, rise), ang = Math.atan2(rise, run);
+    const beam = mesh(new THREE.BoxGeometry(len, 0.3, 0.14), darkWood, (kx1 + kx2) / 2, WALK_H + rise / 2 - 0.15, cz + sd * (KEEP_STAIR + 0.05));
+    beam.rotation.z = ang;
+    const hand = mesh(new THREE.BoxGeometry(len, 0.08, 0.08), darkWood, (kx1 + kx2) / 2, WALK_H + rise / 2 + 0.95, cz + sd * (KEEP_STAIR + 0.05));
+    hand.rotation.z = ang;
+    scene.add(beam, hand);
+    for (let k = 1; k < 4; k++) scene.add(mesh(new THREE.BoxGeometry(0.1, 1, 0.1), darkWood, kx1 + (run * k) / 4, WALK_H + (rise * k) / 4 + 0.5, cz + sd * (KEEP_STAIR + 0.05)));
+  }
+  surfaces.push({ type: 'ramp', axis: 'x', x1: kx1 - 0.5, x2: kx2 + 1.2, z1: cz - KEEP_STAIR + 0.3, z2: cz + KEEP_STAIR - 0.3, h0: WALK_H - (rise / run) * 0.5, h1: WALK_H + (rise / run) * (run + 1.2), max: KEEP_TOP, lift: 0 });
+  // Plattform oben auf dem Bergfried (die Zinnen baut world.js)
+  surfaces.push({ type: 'rect', x1: cx - 2, x2: cx + 2, z1: cz - 2, z2: cz + 2, h: KEEP_TOP });
+  decks.push({ x1: kx1, x2: kx2, z1: cz - KEEP_STAIR, z2: cz + KEEP_STAIR });
+}
+
+// Feindliche Burg: Auf Mauern, Torhaus und Bergfried kommt man nur mit der Seilwinde (oder dem Drachen).
+// Wer oben ist, kann auf die Schelme unten zaubern. Runter geht es mit dem Klettergurt (am Seil) oder der Seilwinde.
+export function addEnemyWalls(cx, cz, S, H, T, front, kz) {
+  const t = T / 2;
+  const wall = (x1, x2, z1, z2) => surfaces.push({ type: 'rect', x1, x2, z1, z2, h: H });
+  wall(cx - S - t, cx + S + t, cz - S - t, cz - S + t);       // hinten
+  wall(cx - S - t, cx - S + t, cz - S - t, cz + S + t);       // links
+  wall(cx + S - t, cx + S + t, cz - S - t, cz + S + t);       // rechts
+  wall(cx - S - t, cx - 4, front - t, front + t);             // vorne links vom Tor
+  wall(cx + 4, cx + S + t, front - t, front + t);             // vorne rechts vom Tor
+  surfaces.push({ type: 'rect', x1: cx - 4.5, x2: cx + 4.5, z1: front - 1.5, z2: front + 1.5, h: 8.75 });   // Torhaus
+  surfaces.push({ type: 'rect', x1: cx - 5.6, x2: cx + 5.6, z1: kz - 5.6, z2: kz + 5.6, h: 14 });           // Bergfried
+  // Türme ragen höher hinaus: an denen kommt man oben nicht vorbei
+  for (const [tx, tz] of [[-S, -S], [S, -S], [-S, S], [S, S]]) tall.push({ x: cx + tx, z: cz + tz, r: 3, top: 13 });
+  for (const [tx, tz] of [[-S, 0], [S, 0], [0, -S]]) tall.push({ x: cx + tx, z: cz + tz, r: 2.3, top: 11 });
+  for (const tx of [-4.5, 4.5]) tall.push({ x: cx + tx, z: front + 0.5, r: 2.4, top: 12 });
+  for (const [tx, tz] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) tall.push({ x: cx + tx, z: kz + tz, r: 1.4, top: 20 });
 }
 
 // Modell des Festturms (Ursprung = Turmmitte am Boden); wird in main.js beim Bauen aufgestellt

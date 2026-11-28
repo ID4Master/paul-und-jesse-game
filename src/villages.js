@@ -298,7 +298,7 @@ Object.assign(TALK, {
   pit: () => more('Hallo! Ich bin Pit. Siehst du die Hügel? Die kann man ganz einfach hochlaufen, das ist mein Lieblingsspiel!',
     () => page('Auf dem allerhöchsten Hügel, östlich vom Dorf, liegt ein Hügelschatz 🎁. Ich hab ihn von unten glitzern sehen. Lauf hoch und hol ihn dir!')),
   ole: () => more('Moin! Ich bin Opa Ole. Früher bin ich mit den Ritterbooten ⚔️ über das ganze Meer gesegelt.',
-    () => page('Es gibt drei ferne Inseln: die Sonneninsel hier, die Bergkrone mit dem riesigen Berg und die eiskalte Eisinsel. Folgt den Lichtstrahlen am Himmel, dann findet ihr sie!')),
+    () => page('Es gibt drei ferne Inseln: die Sonneninsel hier, die Bergkrone mit dem riesigen Berg und die eiskalte Eisinsel. Die Seekarte zeigt euch den Weg!')),
   roland: () => more('Sei gegrüßt! Ich bin Ritter Roland von der Bergkrone. ⚔️ Siehst du den großen Berg? Ganz oben haben die Adler ihr Nest, und dort liegt ein großer Schatz.',
     () => page(harnessTip())),
   kuni: () => page('Ich bin Ritterin Kunigunde. Unsere Ritterboote ⚔️ fahren um alle Inseln und passen auf das Meer auf. Wenn ihr ihnen nahe kommt, grüßen euch die Ritter. Beim ersten Mal schenken sie euch sogar Gold!'),
