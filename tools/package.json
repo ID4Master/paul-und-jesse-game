@@ -1,0 +1,7 @@
+{
+  "name": "cronara-dev-relay",
+  "private": true,
+  "type": "module",
+  "description": "Kleiner Relay-Server zum Testen des Transports ws (siehe docs/netz-protokoll.md)",
+  "dependencies": { "ws": "^8.18.0" }
+}

@@ -1,12 +1,14 @@
 // Sprachchat beim Spiel übers Internet.
-// Die Stimme geht direkt (WebRTC) von Browser zu Browser, über dieselbe PeerJS-Verbindung wie das Spiel.
+// Die Stimme geht direkt (WebRTC) von Browser zu Browser, über denselben Raum wie das Spiel (room.voice aus net.js).
 // Nichts wird gespeichert oder aufgenommen.
+// Der Sprachchat ist standardmäßig aus: er startet nur, wenn beide ihn im Menü einschalten,
+// nur in privaten Räumen mit Code und nur, wenn der Transport ihn kann (siehe voiceAllowed in main.js).
 
 // Gleiche Mikrofon-Einstellungen wie im Sprachchat von RA-Skywalk: Echo- und Rauschunterdrückung an
 const MIC = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, video: false };
 
 const $ = (id) => document.getElementById(id);
-let peer = null, remoteId = null, call = null, pendingCall = null;
+let media = null, remoteId = null, call = null, pendingCall = null;
 let localStream = null, micOk = false, muted = false, hungUp = false, active = false;
 let analyser = null, levelData = null;
 
@@ -47,7 +49,7 @@ function attach(c) {
 async function dial() {
   const s = await getLocalStream();
   if (!active) return;
-  attach(peer.call(remoteId, s));
+  attach(media.call(remoteId, s));
 }
 
 async function answer(c) {
@@ -100,15 +102,17 @@ function render() {
 
 const noFocus = (fn) => (e) => { e.currentTarget.blur(); fn(); };   // sonst löst die Leertaste im Spiel den Knopf aus
 
-export function startVoice(p, rid, isCaller) {
-  peer = p;
+export function startVoice(m, rid, isCaller) {
+  if (active || !m) return;
+  media = m;
   remoteId = rid;
   active = true;
   $('voice').hidden = false;
   $('vMute').onclick = noFocus(() => { muted = !muted; applyMute(); });
   $('vHang').onclick = noFocus(() => { hungUp = true; call?.close(); call = null; setStatus('off'); });
   $('vCall').onclick = noFocus(() => { hungUp = false; if (pendingCall) answer(pendingCall); else dial(); });
-  peer.on('call', (c) => {
+  media.onCall((c) => {
+    if (!active) { c.close(); return; }
     // Wer den Sprachchat selbst beendet hat, wird nicht einfach wieder verbunden, sondern gefragt
     if (hungUp) { pendingCall = c; setStatus('ringing'); return; }
     answer(c);

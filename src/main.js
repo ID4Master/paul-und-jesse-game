@@ -12,7 +12,7 @@ import { FORT_HALF, FORT_LEVELS, FORT_MAX, FORT_COLORS, FORT_STORE, rot, fortBox
 import { WORLD, bounds } from './util.js';
 import { makeHuman, animateHuman, flash, setWeapon, setArmorLevel, makeAnimal, animateAnimal, makeWeaponModel, makeFrog, makeCage, addWizardLook } from './characters.js';
 import { makeBar, drawBar, hpColor, floatText, updateFloaters, initAudio, sfx, showMsg, msgLog, pageMsg, setMsgSplit } from './ui.js';
-import { hostGame, joinGame, randomCode } from './net.js';
+import { hostRoom, joinRoom, randomCode } from './net.js';
 import { startVoice, stopVoice } from './voice.js';
 import { initGamepads, pollGamepads, padIn, padUsed, PAD_HELP, PAD_OPTS, cyclePad, padLabel } from './gamepad.js';
 import { buildVillages, setupVillages, updateVillages, poseVillages, talkTo, dialogStep, pickDialog, nearNpc, renderDialog, onDialogPick,
@@ -3826,7 +3826,19 @@ initGamepads({
 });
 
 const status = (html) => ($('netStatus').innerHTML = html);
-const netError = (err) => status('😕 Das hat nicht geklappt: ' + (err?.type === 'peer-unavailable' ? 'Code nicht gefunden.' : err?.message || err));
+const NET_ERR = {
+  'room-not-found': 'Code nicht gefunden.',
+  'room-taken': 'Diesen Code gibt es schon, bitte nochmal erstellen.',
+  'room-full': 'Das Spiel ist schon voll.',
+  'server-unavailable': 'Der Spielserver ist nicht erreichbar.',
+};
+const netError = (err) => status('😕 Das hat nicht geklappt: ' + (NET_ERR[err?.type] || err?.message || err));
+
+// Sprachchat nur, wenn man ihn im Menü selbst eingeschaltet hat (Standard: aus),
+// nur in privaten Räumen mit Code und nur, wenn die Verbindung Sprache kann.
+const voiceWanted = () => $('voiceOpt').checked;
+$('voiceOpt').onchange = (e) => e.target.blur();   // sonst schaltet die Leertaste im Spiel das Häkchen um
+const voiceAllowed = (room) => !!(room && room.isPrivate && room.voice && voiceWanted());
 
 async function hostNet(save) {
   initAudio();
@@ -3834,16 +3846,18 @@ async function hostNet(save) {
   const code = randomCode();
   status('Verbinde …');
   try {
-    const peer = await hostGame(code, {
-      onConnection: (c) => {
+    const room = await hostRoom(code, {
+      onJoin: (c) => {
         if (conn) { c.close(); return; }
         conn = c;
-        conn.send({ t: 'cfg', kid });   // der Mitspieler übernimmt die Einstellung
+        // Der Mitspieler übernimmt die Einstellung. voice: ob dieser Raum Sprachchat erlaubt
+        conn.send({ t: 'cfg', kid, voice: voiceAllowed(room) });
         startGame('host');
         if (save) applySave(save);
-        startVoice(peer, conn.peer, true);
         conn.on('data', (d) => {
           const p2 = players[1];
+          // Der Mitspieler sagt, ob er auch sprechen möchte. Nur wenn beide wollen, geht der Sprachchat an.
+          if (d.t === 'hi' && d.voice && voiceAllowed(room)) startVoice(room.voice, conn.id, true);
           if (d.t === 'i') p2.input = { fwd: d.f, turn: d.u, attack: !!d.a };
           if (d.t === 'swap') p2.swapReq = true;
           if (d.t === 'fort') p2.fortReq = true;
@@ -3867,11 +3881,16 @@ $('btnJoin').onclick = async () => {
   if (code.length !== 4) { status('Bitte den Code mit 4 Buchstaben eingeben.'); return; }
   status('Verbinde …');
   try {
-    const peer = await joinGame(code, {
+    const room = await joinRoom(code, {
       onOpen: (c) => {
         conn = c;
         conn.on('data', (d) => {
-          if (d.t === 'cfg') { startGame('client'); startVoice(peer, conn.peer, false); }
+          if (d.t === 'cfg') {
+            startGame('client');
+            const voice = !!d.voice && voiceAllowed(room);
+            if (voice) startVoice(room.voice, conn.id, false);   // erst zuhören, dann dem Host Bescheid sagen
+            conn.send({ t: 'hi', voice });
+          }
           if (d.t === 's' && started) applySnapshot(d);
         });
         conn.on('close', () => { stopVoice(); showMsg('msg', 'Die Verbindung ist weg. Über ☰ Menü neu starten.', 6000); });

@@ -1,20 +1,35 @@
-// Netzwerkspiel über WebRTC (PeerJS). Der Ersteller des Spiels rechnet alles,
-// der Mitspieler schickt nur seine Tasten und bekommt den Spielstand zurück.
+// Netzwerkspiel: ein Raum mit Code. Wer den Raum erstellt (Host), rechnet das Spiel,
+// alle anderen schicken nur ihre Tasten und bekommen den Spielstand zurück.
+//
+// Das Spiel redet nur mit dieser Datei. Wie die Nachrichten wirklich transportiert werden,
+// steckt in einem austauschbaren Transport:
+//   peer  – direkt von Browser zu Browser (WebRTC über PeerJS, liegt in lib/), Standard heute
+//   ws    – über einen WebSocket-Server (Relay), später der Go-Server auf my.ramp.app
+// Auswahl: ?net=ws&relay=wss://… in der Adresse, oder window.CRONARA_NET = { transport, relay } vor dem Laden.
+// Das Protokoll für den WebSocket-Server steht in docs/netz-protokoll.md.
+//
+// Ein Raum liefert Verbindungen ("Links") mit immer derselben Form:
+//   link.id                 Kennung des anderen Spielers
+//   link.open               true, solange die Verbindung steht
+//   link.send(nachricht)    ein Objekt schicken (muss als JSON gehen)
+//   link.on('data', fn)     Nachricht bekommen
+//   link.on('close', fn)    Verbindung ist weg
+//   link.close()
+// und room.voice: null, wenn der Transport keinen Sprachchat kann, sonst
+//   room.voice.call(id, stream) / room.voice.onCall(fn)  (Anrufe im Stil von PeerJS)
 
-const PEERJS_URL = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-const PREFIX = 'paul-jesse-game-';
+import * as peer from './net-peer.js';
+import * as ws from './net-ws.js';
 
-let loading;
-function loadPeer() {
-  if (window.Peer) return Promise.resolve(window.Peer);
-  loading ??= new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = PEERJS_URL;
-    s.onload = () => resolve(window.Peer);
-    s.onerror = () => reject(new Error('PeerJS konnte nicht geladen werden'));
-    document.head.appendChild(s);
-  });
-  return loading;
+const TRANSPORTS = { peer, ws };
+
+export function netConfig() {
+  const q = new URLSearchParams(location.search);
+  const cfg = Object.assign({ transport: 'peer', relay: '' }, window.CRONARA_NET || {});
+  if (q.get('net')) cfg.transport = q.get('net');
+  if (q.get('relay')) cfg.relay = q.get('relay');
+  if (!TRANSPORTS[cfg.transport]) cfg.transport = 'peer';
+  return cfg;
 }
 
 export function randomCode() {
@@ -24,24 +39,30 @@ export function randomCode() {
   return code;
 }
 
-// Spiel erstellen: wartet auf einen Mitspieler
-export async function hostGame(code, { onConnection, onError }) {
-  const Peer = await loadPeer();
-  const peer = new Peer(PREFIX + code.toLowerCase());
-  peer.on('connection', (conn) => conn.on('open', () => onConnection(conn)));
-  peer.on('error', (err) => onError(err));
-  return peer;
+// Raum erstellen und auf Mitspieler warten. onJoin(link) kommt für jeden, der beitritt.
+// isPrivate: nur wer den Code kennt, kommt hinein. Heute sind alle Räume privat.
+export function hostRoom(code, { onJoin, onError, isPrivate = true }) {
+  const cfg = netConfig();
+  return TRANSPORTS[cfg.transport].host(code.toUpperCase(), { onJoin, onError, isPrivate, cfg });
 }
 
-// Spiel beitreten mit dem Code des Erstellers
-export async function joinGame(code, { onOpen, onError }) {
-  const Peer = await loadPeer();
-  const peer = new Peer();
-  peer.on('open', () => {
-    const conn = peer.connect(PREFIX + code.trim().toLowerCase(), { reliable: true });
-    conn.on('open', () => onOpen(conn));
-    conn.on('error', (err) => onError(err));
-  });
-  peer.on('error', (err) => onError(err));
-  return peer;
+// Einem Raum mit Code beitreten. onOpen(link) ist die Verbindung zum Host.
+export function joinRoom(code, { onOpen, onError }) {
+  const cfg = netConfig();
+  return TRANSPORTS[cfg.transport].join(code.trim().toUpperCase(), { onOpen, onError, cfg });
+}
+
+// Kleiner Helfer für Transporte: Ereignisse 'data' und 'close' an einem Link
+export function makeLink(id, sendFn, closeFn) {
+  const handlers = { data: [], close: [] };
+  const link = {
+    id,
+    open: true,
+    send(msg) { if (link.open) sendFn(msg); },
+    on(ev, fn) { handlers[ev]?.push(fn); return link; },
+    close() { if (!link.open) return; closeFn(); link._closed(); },
+    _data(msg) { if (link.open) handlers.data.forEach((fn) => fn(msg)); },
+    _closed() { if (!link.open) return; link.open = false; handlers.close.forEach((fn) => fn()); },
+  };
+  return link;
 }
